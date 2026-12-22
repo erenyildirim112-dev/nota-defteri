@@ -1,7 +1,8 @@
 # Nota Defteri (PWA)
 
 Telefonda (iPhone öncelikli) profesyonel nota yazım programı. Tarif: [`CLAUDE.md`](CLAUDE.md).
-Bu klasör, depodaki tanıtım sitesinden bağımsızdır.
+Yayın adresi: https://erenyildirim112-dev.github.io/nota-defteri/ (GitHub Pages, `main` dalının `docs/` klasörü).
+Bu depo daha önce Bando Show sitesinin deposunda (`Depo1/nota-defteri`) duruyordu; geçmişiyle birlikte buraya taşındı.
 
 ## Komutlar
 
@@ -12,7 +13,7 @@ npm test           # birim testleri (Vitest)
 npm run e2e        # uçtan uca testler, iPhone görünümü 430×932 (Playwright)
 npm run build      # tür denetimi + üretim derlemesi → dist/
 node scripts/make-icons.mjs   # public/icon.svg'den PNG simgeleri
-./scripts/yayinla.sh         # derleyip sitenin /nota/ klasörüne koyar (GitHub Pages)
+./scripts/yayinla.sh         # derleyip docs/ klasörüne koyar (GitHub Pages yayını)
 ```
 
 ## Yapı
