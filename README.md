@@ -317,5 +317,30 @@ tests/e2e/      Playwright
     - Bitirince örnekler sessizse MediaRecorder dosyası çözümlenir.
   - `resume()` iPhone'da askıda kalırsa kayıt kilitlenmez (800 ms sınırı).
   - **Yeni sürüme geçiş:** ana ekrandaki uygulama iPhone'da bellekte açık kalır; yeni sürüm ancak ikinci açılışta geliyordu. Artık yeni hizmet çalışanı denetimi alınca uygulama yenilenir: açılıştan sonraki 15 saniye içinde hemen, sonra uygulamaya geri dönülünce. Değişiklikler gizlenirken kaydedilir; kayıt ya da çözümleme sürerken yenilenmez.
-  - **Sürüm etiketi:** 🎤 penceresinin altında "Sürüm 2026-12-24 · abc1234" gibi derleme günü ve kaynak kaydı yazar; sorun bildirirken hangi sürümün çalıştığı görülür.
+  - **Sürüm etiketi:** Sesten nota penceresinin altında (ve sayfanın altında) "Sürüm 2026-12-24 · abc1234" gibi derleme günü ve kaynak kaydı yazar; sorun bildirirken hangi sürümün çalıştığı görülür.
   - Uçtan uca test: ses yolu sıfır örnek verir. Bağlam iki kez yeniden kurulur, uyarı ve teknik durum görünür, MediaRecorder dosyasından yine nota yazılır.
+
+### Arayüz — nota programı düzeni
+- **Düzen (yukarıdan aşağı):**
+  1. uygulama çubuğu: logo, eser adı, kayıt durumu, tema;
+  2. araç çubuğu: Eserler · Yeni | Geri al · Yinele | Sesten · Fotoğraftan | Eser ayarları · Paylaş;
+  3. çalma çubuğu: Çal/Dur, çalgı sesi, Akor · Metronom · Sayım;
+  4. **masa**: gri zemin üstünde beyaz **nota sayfası**. Sayfanın başında ortalanmış eser adı, solda tempo (♩ = 96), sağda besteci, varsa parti adı;
+  5. durum çubuğu: porte · ölçü · seçili/imleç perdesi · süre, ton · usul · tempo, **yakınlaştırma**;
+  6. tuş takımı.
+- **Simgeler:** emoji ve Unicode nota karakterleri yerine çizgi simgeler ve SVG süre glifleri (birlik … 32'lik, nokta, es, triole, bağ). Her cihazda aynı görünür. Geniş ekranda araçların altında adları yazar; telefonda yalnız simge, adı ekran okuyucuya ve ipucuna verilir.
+- **Eser ayarları ve Paylaş** telefonda sayfanın üstünde açılan bir panelde. Panel açıkken nota ve tuş takımı kullanılabilir; × ya da aynı düğme kapatır.
+- **Geniş ekran (≥ 1100 px; masaüstü, yatay iPad):** sağda **denetçi**. Yukarıdan aşağı: Seçim (akor, söz), Eser ayarları, Paylaş / Dışa aktar. Tuş takımı denetçinin altında sabit durur.
+- **Tuş takımı:**
+  - süre satırı; Do–Si ve **Yaz**; ♯ ♭ ♮, oktav, bağ, sil, geri al; yön tuşları, + Ölçü, Ölçüle;
+  - **Çizgiler** ve **İşaretler** paletleri üstte açılır. Ana satırlar her zaman görünür;
+  - fiziksel klavyeli cihazlarda tuşların köşesinde kısayol yazar (1–6, ., 0, T, ⏎).
+- **Yakınlaştırma (%70–%150):** %100'ün altında porte küçülür. Üstünde sayfa satırdaki ölçü sayısı değişmeden büyür, yatay kaydırılır. Seçim cihazda hatırlanır.
+- **Renkler:**
+  - seçim ve etkin araç **mavi**;
+  - yazma imleci tarifteki gibi yarı saydam **kırmızı** nota;
+  - çalınan nota **yeşil**.
+
+  Durum yalnız renkle verilmez: etkin düğmelerde `aria-pressed`, açık panelde `aria-expanded`, seçimin perdesi durum çubuğunda yazılı. Açık ve koyu temada (koyu kâğıt) aynı düzen.
+- **Dokunma hedefleri:** bütün düğmeler en az 44 px. Görünüşte küçük olanların (yakınlaştırma, palet sekmeleri, bildirim kapatma) dokunma alanı 44 px'e genişletildi.
+- Uçtan uca testler yeni düzene göre güncellendi: Eser ayarları ve Paylaş artık düğme (`getByRole('button', …)`).

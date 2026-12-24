@@ -3,14 +3,15 @@ import { AEU_ACCIDENTALS, SOLFEGE } from '../model/pitch';
 import { JUMP_TEXT } from '../render/mei';
 import type { Artic, Barline, DurBase, Duration, Dynamic, Jump, Step } from '../model/types';
 import type { Command } from './editor';
+import { DotGlyph, DurGlyph, IconArrow, IconBackspace, IconUndo, RestGlyph, TieGlyph, TupletGlyph } from './icons';
 
-const DURS: { base: DurBase; key: string; label: string; name: string }[] = [
-  { base: 1, key: '3', label: '𝅝', name: 'Birlik' },
-  { base: 2, key: '2', label: '𝅗𝅥', name: 'İkilik' },
-  { base: 4, key: '1', label: '♩', name: 'Dörtlük' },
-  { base: 8, key: '4', label: '♪', name: 'Sekizlik' },
-  { base: 16, key: '5', label: '𝅘𝅥𝅯', name: 'On altılık' },
-  { base: 32, key: '6', label: '𝅘𝅥𝅰', name: 'Otuz ikilik' },
+const DURS: { base: DurBase; key: string; name: string }[] = [
+  { base: 1, key: '3', name: 'Birlik' },
+  { base: 2, key: '2', name: 'İkilik' },
+  { base: 4, key: '1', name: 'Dörtlük' },
+  { base: 8, key: '4', name: 'Sekizlik' },
+  { base: 16, key: '5', name: 'On altılık' },
+  { base: 32, key: '6', name: 'Otuz ikilik' },
 ];
 
 const STEPS: Step[] = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
@@ -66,9 +67,15 @@ export function Keypad({ dur, onCommand, onUndo, canUndo, tuplet, aeu, staves, s
   const lines = panel === 'lines';
   const marks = panel === 'marks';
   const toggle = (x: 'lines' | 'marks') => setPanel((cur) => (cur === x ? null : x));
-  const B = (label: React.ReactNode, aria: string, cmd: Command | (() => void), extra: { cls?: string; pressed?: boolean; disabled?: boolean } = {}) => (
+  const B = (
+    label: React.ReactNode,
+    aria: string,
+    cmd: Command | (() => void),
+    extra: { cls?: string; pressed?: boolean; disabled?: boolean; hint?: string } = {},
+  ) => (
     <button
       type="button"
+      key={aria}
       className={extra.cls}
       aria-label={aria}
       title={aria}
@@ -79,79 +86,36 @@ export function Keypad({ dur, onCommand, onUndo, canUndo, tuplet, aeu, staves, s
       onClick={() => (typeof cmd === 'function' ? cmd() : onCommand(cmd))}
     >
       {label}
+      {extra.hint && <kbd className="kh">{extra.hint}</kbd>}
     </button>
   );
 
   return (
     <div className="keypad" role="toolbar" aria-label="Nota klavyesi">
-      <div className="row durs">
-        {DURS.map((d) =>
-          B(
-            <span className="glyph">{d.label}</span>,
-            `${d.name} (${d.key})`,
-            { type: 'duration', base: d.base },
-            { pressed: dur.base === d.base, cls: dur.base === d.base ? 'on' : undefined },
-          ),
-        )}
-        {B(<span className="glyph">·</span>, 'Noktalı (.)', { type: 'dot' }, { pressed: dur.dots > 0, cls: dur.dots > 0 ? 'on' : undefined })}
-        {B(<span className="glyph">𝄽</span>, 'Es (0)', { type: 'rest' })}
-        {B(<span className="glyph">³</span>, 'Triole (T)', { type: 'tuplet' }, { pressed: !!tuplet, cls: tuplet ? 'on' : undefined })}
+      <div className="kp-tabs" role="group" aria-label="Paletler">
+        <span className="kp-title">Nota girişi</span>
+        {B('Çizgiler', 'Çizgiler', () => toggle('lines'), { cls: lines ? 'tab on' : 'tab', pressed: lines })}
+        {B('İşaretler', 'İşaretler: artikülasyon, dinamik, volta, D.C./D.S.', () => toggle('marks'), { cls: marks ? 'tab on' : 'tab', pressed: marks })}
       </div>
-      <div className="row notes">
-        {STEPS.map((s) =>
-          B(
-            <>
-              {SOLFEGE[s]}
-              <small>{s.toLowerCase()}</small>
-            </>,
-            `${SOLFEGE[s]} yaz (${s})`,
-            { type: 'letter', step: s },
-          ),
-        )}
-        {B('⏎ Yaz', 'İmlecin perdesine yaz (Enter)', { type: 'write' }, { cls: 'primary wide' })}
-      </div>
-      <div className="row">
-        {B('♯', 'Diyez (+)', { type: 'accidental', alter: 1 })}
-        {B('♭', 'Bemol (−)', { type: 'accidental', alter: -1 })}
-        {B('♮', 'Natürel (=)', { type: 'accidental', alter: 0 })}
-        {B('8va▲', 'Oktav yukarı (⇧▲)', { type: 'up', octave: true }, { cls: 'small' })}
-        {B('8va▼', 'Oktav aşağı (⇧▼)', { type: 'down', octave: true }, { cls: 'small' })}
-        {B('⁀', 'Bağ', { type: 'tie' })}
-        {B('⌫', 'Sil (⌫)', { type: 'delete' })}
-        {B('↶', 'Geri al (⌘Z)', onUndo, { disabled: !canUndo })}
-      </div>
-      <div className="row">
-        {B('◀', 'İmleç sola (◀)', { type: 'left' })}
-        {B('▲', 'Perde yukarı (▲)', { type: 'up' })}
-        {B('▼', 'Perde aşağı (▼)', { type: 'down' })}
-        {B('▶', 'İmleç sağa (▶)', { type: 'right' })}
-        {B('＋Ölçü', 'Ölçü ekle', { type: 'addMeasure' }, { cls: 'small' })}
-        {B('Çizgi', 'Çizgiler', () => toggle('lines'), { cls: lines ? 'small on' : 'small', pressed: lines })}
-        {B('İşaret', 'İşaretler: artikülasyon, dinamik, volta, D.C./D.S.', () => toggle('marks'), { cls: marks ? 'small on' : 'small', pressed: marks })}
-        {B('Ölçüle', 'Ölçüle: eseri usule göre yeniden böl', { type: 'rebar' }, { cls: 'small' })}
-      </div>
-      {staves && staves.length > 1 && (
-        <div className="row staves" role="group" aria-label="Porte">
-          {staves.map((name, i) => B(name, `${name} portesine yaz`, { type: 'staff', staff: i }, { cls: staff === i ? 'small on' : 'small', pressed: staff === i }))}
-        </div>
-      )}
-      {aeu && (
-        <div className="row koma" role="group" aria-label="Koma işaretleri (AEU)">
-          {AEU_ACCIDENTALS.map((a) => B(a.short, a.name, { type: 'koma', aeu: a.aeu }, { cls: 'small' }))}
-        </div>
-      )}
       {lines && (
-        <div className="row lines">
-          {BARLINES.map((b) =>
-            B(b.label, b.label, () => {
-              onCommand({ type: 'barline', kind: b.kind });
-              setPanel(null);
-            }, { cls: 'small' }),
-          )}
+        <div className="palette" role="group" aria-label="Çizgiler">
+          <div className="row lines">
+            {BARLINES.map((b) =>
+              B(
+                b.label,
+                b.label,
+                () => {
+                  onCommand({ type: 'barline', kind: b.kind });
+                  setPanel(null);
+                },
+                { cls: 'small' },
+              ),
+            )}
+          </div>
         </div>
       )}
       {marks && (
-        <>
+        <div className="palette" role="group" aria-label="İşaretler">
           <div className="row marks" role="group" aria-label="Artikülasyon">
             {ARTICS.map((a) => B(<span className="glyph">{a.label}</span>, a.name, { type: 'artic', value: a.value }))}
           </div>
@@ -161,8 +125,8 @@ export function Keypad({ dur, onCommand, onUndo, canUndo, tuplet, aeu, staves, s
           <div className="row marks" role="group" aria-label="Ölçü işaretleri">
             {B('1.', '1. son (volta)', { type: 'mark', field: 'ending', value: 1 }, { cls: 'small' })}
             {B('2.', '2. son (volta)', { type: 'mark', field: 'ending', value: 2 }, { cls: 'small' })}
-            {B('𝄋', 'Segno', { type: 'mark', field: 'sign', value: 'segno' })}
-            {B('𝄌', 'Coda', { type: 'mark', field: 'sign', value: 'coda' })}
+            {B(<span className="glyph">𝄋</span>, 'Segno', { type: 'mark', field: 'sign', value: 'segno' })}
+            {B(<span className="glyph">𝄌</span>, 'Coda', { type: 'mark', field: 'sign', value: 'coda' })}
             <select
               aria-label="Yönlendirme (ölçü sonuna)"
               value=""
@@ -178,8 +142,74 @@ export function Keypad({ dur, onCommand, onUndo, canUndo, tuplet, aeu, staves, s
               ))}
             </select>
           </div>
-        </>
+        </div>
       )}
+      {staves && staves.length > 1 && (
+        <div className="row staves" role="group" aria-label="Porte">
+          {staves.map((name, i) => B(name, `${name} portesine yaz`, { type: 'staff', staff: i }, { cls: staff === i ? 'small on' : 'small', pressed: staff === i }))}
+        </div>
+      )}
+      {aeu && (
+        <div className="row koma" role="group" aria-label="Koma işaretleri (AEU)">
+          {AEU_ACCIDENTALS.map((a) => B(a.short, a.name, { type: 'koma', aeu: a.aeu }, { cls: 'small' }))}
+        </div>
+      )}
+      <div className="row durs" role="group" aria-label="Süre">
+        {DURS.map((d) =>
+          B(<DurGlyph base={d.base} />, `${d.name} (${d.key})`, { type: 'duration', base: d.base }, { pressed: dur.base === d.base, cls: dur.base === d.base ? 'dur on' : 'dur', hint: d.key }),
+        )}
+        {B(<DotGlyph />, 'Noktalı (.)', { type: 'dot' }, { pressed: dur.dots > 0, cls: dur.dots > 0 ? 'dur on' : 'dur', hint: '.' })}
+        {B(<RestGlyph />, 'Es (0)', { type: 'rest' }, { cls: 'dur', hint: '0' })}
+        {B(<TupletGlyph />, 'Triole (T)', { type: 'tuplet' }, { pressed: !!tuplet, cls: tuplet ? 'dur on' : 'dur', hint: 'T' })}
+      </div>
+      <div className="row notes" role="group" aria-label="Notalar">
+        {STEPS.map((s) =>
+          B(
+            <>
+              <span className="solf">{SOLFEGE[s]}</span>
+              <small>{s}</small>
+            </>,
+            `${SOLFEGE[s]} yaz (${s})`,
+            { type: 'letter', step: s },
+            { cls: 'note-key' },
+          ),
+        )}
+        {B(<>Yaz</>, 'İmlecin perdesine yaz (Enter)', { type: 'write' }, { cls: 'primary wide', hint: '⏎' })}
+      </div>
+      <div className="row">
+        {B(<span className="acc">♯</span>, 'Diyez (+)', { type: 'accidental', alter: 1 })}
+        {B(<span className="acc">♭</span>, 'Bemol (−)', { type: 'accidental', alter: -1 })}
+        {B(<span className="acc">♮</span>, 'Natürel (=)', { type: 'accidental', alter: 0 })}
+        {B(
+          <>
+            8<sup>va</sup>
+            <IconArrow dir="up" size={14} />
+          </>,
+          'Oktav yukarı (⇧▲)',
+          { type: 'up', octave: true },
+          { cls: 'small oct' },
+        )}
+        {B(
+          <>
+            8<sup>va</sup>
+            <IconArrow dir="down" size={14} />
+          </>,
+          'Oktav aşağı (⇧▼)',
+          { type: 'down', octave: true },
+          { cls: 'small oct' },
+        )}
+        {B(<TieGlyph />, 'Bağ', { type: 'tie' })}
+        {B(<IconBackspace />, 'Sil (⌫)', { type: 'delete' })}
+        {B(<IconUndo />, 'Geri al (⌘Z)', onUndo, { disabled: !canUndo })}
+      </div>
+      <div className="row nav">
+        {B(<IconArrow dir="left" />, 'İmleç sola (◀)', { type: 'left' }, { cls: 'arrow' })}
+        {B(<IconArrow dir="up" />, 'Perde yukarı (▲)', { type: 'up' }, { cls: 'arrow' })}
+        {B(<IconArrow dir="down" />, 'Perde aşağı (▼)', { type: 'down' }, { cls: 'arrow' })}
+        {B(<IconArrow dir="right" />, 'İmleç sağa (▶)', { type: 'right' }, { cls: 'arrow' })}
+        {B('+ Ölçü', 'Ölçü ekle', { type: 'addMeasure' }, { cls: 'small' })}
+        {B('Ölçüle', 'Ölçüle: eseri usule göre yeniden böl', { type: 'rebar' }, { cls: 'small' })}
+      </div>
     </div>
   );
 }

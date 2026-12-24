@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getEvent, type Pos } from '../model/edit';
 import type { Pitch, Project } from '../model/types';
 import { engraver } from '../render/engraverClient';
@@ -18,11 +18,21 @@ interface Props {
   onTap: (hit: Hit) => void;
   /** Çalınmakta olan olayın id'si (vurgulanır). */
   playingId?: string | null;
+  /** Yakınlaştırma (çizim ölçeği çarpanı, 1 = %100). */
+  zoom?: number;
+  /** Sayfa başlığı (eser adı, besteci, tempo) — sayfanın üstüne basılır. */
+  header?: ReactNode;
 }
 
-export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId }: Props) {
+export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, zoom = 1, header }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  /**
+   * Yakınlaştırma: %100'ün altında satır genişliği aynı kalır, porte küçülür. Üstünde sayfa
+   * genişliğiyle birlikte büyür (satırdaki ölçü sayısı değişmez) ve yatay kaydırılır.
+   */
+  const drawWidth = zoom > 1 ? Math.round(width * zoom) : width;
   const [state, setState] = useState<{ svgs: string[]; firsts: number[]; ms: number; project: Project } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -30,7 +40,7 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId }
   const lines = useMemo(() => projectToMeiLines(project, measuresPerLine), [project, measuresPerLine]);
 
   useEffect(() => {
-    const el = host.current;
+    const el = wrap.current;
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
     ro.observe(el);
@@ -44,8 +54,8 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId }
     engraver()
       .renderLines({
         lines: lines.map((l) => ({ mei: l.mei, need: l.need })),
-        width,
-        scale: scaleFor(width),
+        width: drawWidth,
+        scale: Math.round(scaleFor(width) * zoom),
         perLine: measuresPerLine,
         header: headerUnits(forProject),
       })
@@ -59,7 +69,7 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId }
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, width, retry]);
+  }, [lines, drawWidth, retry, zoom]);
 
   const selId = cursor.active && cursor.selected ? getEvent(project, cursor.pos)?.e.id : undefined;
 
@@ -89,52 +99,56 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId }
 
   return (
     <section className="paper" aria-label="Nota">
-      <div
-        ref={host}
-        className={`score${cursor.active ? ' editing' : ''}`}
-        data-testid="score"
-        data-render-ms={state ? Math.round(state.ms) : undefined}
-        onClick={tap}
-      >
-        {playingId && <style>{`.score [id="${playingId}"]{fill:var(--play)!important;color:var(--play)!important}`}</style>}
-        {selId && <style>{`.score [id="${selId}"]{fill:var(--accent)!important;color:var(--accent)!important}`}</style>}
-        {error ? (
-          <div className="score-msg" role="alert">
-            <p>Nota çizilemedi.</p>
-            <p className="detail">{error}</p>
-            <button type="button" onClick={() => setRetry((x) => x + 1)}>
-              Yeniden dene
-            </button>
-          </div>
-        ) : state ? (
-          state.svgs.map((svg, i) => (
-            <div className="line" key={i}>
-              <div dangerouslySetInnerHTML={{ __html: svg }} />
+      {header}
+      <div className="score-wrap" ref={wrap}>
+        <div
+          ref={host}
+          style={zoom > 1 && width ? { width: drawWidth } : undefined}
+          className={`score${cursor.active ? ' editing' : ''}`}
+          data-testid="score"
+          data-render-ms={state ? Math.round(state.ms) : undefined}
+          onClick={tap}
+        >
+          {playingId && <style>{`.score [id="${playingId}"]{fill:var(--play)!important;color:var(--play)!important}`}</style>}
+          {selId && <style>{`.score [id="${selId}"]{fill:var(--sel)!important;color:var(--sel)!important}`}</style>}
+          {error ? (
+            <div className="score-msg" role="alert">
+              <p>Nota çizilemedi.</p>
+              <p className="detail">{error}</p>
+              <button type="button" onClick={() => setRetry((x) => x + 1)}>
+                Yeniden dene
+              </button>
             </div>
-          ))
-        ) : (
-          <p className="score-msg">Nota motoru yükleniyor…</p>
-        )}
-        {draw && (
-          <div className="cursor" aria-hidden="true" data-testid="cursor">
-            {draw.ledgers.map((ly) => (
+          ) : state ? (
+            state.svgs.map((svg, i) => (
+              <div className="line" key={i}>
+                <div dangerouslySetInnerHTML={{ __html: svg }} />
+              </div>
+            ))
+          ) : (
+            <p className="score-msg">Nota motoru yükleniyor…</p>
+          )}
+          {draw && (
+            <div className="cursor" aria-hidden="true" data-testid="cursor">
+              {draw.ledgers.map((ly) => (
+                <span
+                  key={ly}
+                  className="ledger"
+                  style={{ left: draw.x - draw.ox - draw.space * 1.1, top: ly - draw.oy, width: draw.space * 2.2 }}
+                />
+              ))}
               <span
-                key={ly}
-                className="ledger"
-                style={{ left: draw.x - draw.ox - draw.space * 1.1, top: ly - draw.oy, width: draw.space * 2.2 }}
+                className="head"
+                style={{
+                  left: draw.x - draw.ox - draw.space * 0.65,
+                  top: draw.y - draw.oy - draw.space * 0.5,
+                  width: draw.space * 1.3,
+                  height: draw.space,
+                }}
               />
-            ))}
-            <span
-              className="head"
-              style={{
-                left: draw.x - draw.ox - draw.space * 0.65,
-                top: draw.y - draw.oy - draw.space * 0.5,
-                width: draw.space * 1.3,
-                height: draw.space,
-              }}
-            />
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

@@ -44,8 +44,7 @@ export function ExportPanel({ view, partName, perLine, onImport }: Props) {
   };
 
   return (
-    <details className="export">
-      <summary>Paylaş / Dışa aktar</summary>
+    <div className="export">
       <div className="export-body">
         <p className="muted small">
           Müzisyene göndermek için: PDF ve PNG doğrudan WhatsApp'a paylaşılabilir. MusicXML Finale, Sibelius ve MuseScore'da açılır.
@@ -121,6 +120,6 @@ export function ExportPanel({ view, partName, perLine, onImport }: Props) {
           </p>
         )}
       </div>
-    </details>
+    </div>
   );
 }

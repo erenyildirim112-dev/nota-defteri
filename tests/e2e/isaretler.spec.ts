@@ -65,9 +65,9 @@ test('triole, artikülasyon, dinamik, volta ve D.C. al Fine', async ({ page }) =
 test('piyano düzeni: iki porte, sol ele yazma; Türk müziği koma işaretleri', async ({ page }) => {
   await newEmpty(page);
   const score = page.getByTestId('score');
-  await page.getByText('Eser ayarları').click();
+  await page.getByRole('button', { name: 'Eser ayarları' }).click();
   await page.getByLabel('Düzen').selectOption('piano');
-  await page.getByText('Eser ayarları').click();
+  await page.getByRole('button', { name: 'Eser ayarları' }).click();
   const first = score.locator('svg g.measure:not([id^="pad-"])').first();
   await expect(first.locator('g.staff')).toHaveCount(2);
 
@@ -85,9 +85,9 @@ test('piyano düzeni: iki porte, sol ele yazma; Türk müziği koma işaretleri'
   await expect(first.locator('g.staff').nth(0).locator('g.note')).toHaveCount(1);
 
   // AEU: koma satırı çıkar; az önce yazılan Re'ye bakiye diyez.
-  await page.getByText('Eser ayarları').click();
+  await page.getByRole('button', { name: 'Eser ayarları' }).click();
   await page.getByLabel('Nota sistemi').selectOption('aeu');
-  await page.getByText('Eser ayarları').click();
+  await page.getByRole('button', { name: 'Eser ayarları' }).click();
   await expect(pad(page).getByRole('group', { name: 'Koma işaretleri (AEU)' })).toBeVisible();
   await key(page, 'Bakiye diyez').click();
   await expect(first.locator('g.staff').nth(0).locator('g.accid')).toHaveCount(1);

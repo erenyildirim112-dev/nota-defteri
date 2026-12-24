@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { INSTRUMENTS } from '../play/instruments';
+import { IconChord, IconCount, IconMetronome, IconPlay, IconStop } from './icons';
 
 export interface PlaySettings {
   metronome: boolean;
@@ -49,10 +50,17 @@ export function PlayBar({ playing, loading, instrument, settings, fromHere, erro
   }, [playing]);
 
   const toggle = (k: keyof PlaySettings) => onSettings({ ...settings, [k]: !settings[k] });
+  const chip = (k: keyof PlaySettings, label: string, short: string, icon: React.ReactNode) => (
+    <button type="button" className={`chip${settings[k] ? ' on' : ''}`} aria-pressed={settings[k]} aria-label={label} title={label} onClick={() => toggle(k)}>
+      {icon}
+      <span className="chip-label">{short}</span>
+    </button>
+  );
   return (
     <div className="playbar" role="group" aria-label="Çalma">
       <button type="button" className={`play${playing ? ' on' : ''}`} onClick={onToggle} aria-label={playing ? 'Durdur (Boşluk)' : 'Çal (Boşluk)'} disabled={loading}>
-        {loading ? '…' : playing ? '■ Dur' : fromHere ? '▶ Buradan çal' : '▶ Çal'}
+        {loading ? <span className="spin" aria-hidden="true" /> : playing ? <IconStop size={18} /> : <IconPlay size={18} />}
+        <span>{loading ? 'Yükleniyor' : playing ? 'Dur' : fromHere ? 'Buradan çal' : 'Çal'}</span>
       </button>
       <label className="sr" htmlFor="ins">
         Çalma sesi
@@ -64,15 +72,11 @@ export function PlayBar({ playing, loading, instrument, settings, fromHere, erro
           </option>
         ))}
       </select>
-      <button type="button" className={`chip${settings.chords ? ' on' : ''}`} aria-pressed={settings.chords} onClick={() => toggle('chords')}>
-        Akorlar
-      </button>
-      <button type="button" className={`chip${settings.metronome ? ' on' : ''}`} aria-pressed={settings.metronome} onClick={() => toggle('metronome')}>
-        Metronom
-      </button>
-      <button type="button" className={`chip${settings.countIn ? ' on' : ''}`} aria-pressed={settings.countIn} onClick={() => toggle('countIn')}>
-        1 ölçü say
-      </button>
+      <div className="chips">
+        {chip('chords', 'Akorlar', 'Akor', <IconChord size={18} />)}
+        {chip('metronome', 'Metronom', 'Metronom', <IconMetronome size={18} />)}
+        {chip('countIn', '1 ölçü say', 'Sayım', <IconCount size={18} />)}
+      </div>
       {hint && <p className="note">Ses gelmiyorsa telefonun yanındaki sessiz anahtarını kapatın.</p>}
       {error && (
         <p className="note err" role="alert">

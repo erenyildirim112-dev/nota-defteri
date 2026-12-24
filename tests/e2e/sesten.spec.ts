@@ -124,7 +124,7 @@ test('yaylı grubu kaydı: bütün partiler ayrı portelerde (adlar, viyola Do a
   await page.getByLabel('Parti sayısı').selectOption('3');
   await expect.poll(async () => (await staves.count()) / (await measures.count())).toBe(3);
   // Eser ayarlarında düzen "Partisyon", anahtar seçimi imlecin portesinde
-  await page.locator('.props-box > summary').click();
+  await page.getByRole('button', { name: 'Eser ayarları' }).click();
   await expect(page.getByLabel('Düzen')).toHaveValue('ensemble');
   // Tek ezgiye geç: tek porte
   await page.getByLabel('Kayıttaki müzik').selectOption('melody');

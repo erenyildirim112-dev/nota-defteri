@@ -10,7 +10,26 @@ import { AutoSaver, STATUS_TEXT, type SaveStatus } from '../storage/autosave';
 import { NotaDB, Repository, requestPersistence } from '../storage/db';
 import { apply, initialEditor, keyToCommand, type Command, type EditorState } from './editor';
 import { Keypad } from './Keypad';
-import { applyTheme, nextTheme, readTheme, THEME_ICON, THEME_LABEL } from './theme';
+import { applyTheme, nextTheme, readTheme, THEME_LABEL } from './theme';
+import {
+  IconCamera,
+  IconClose,
+  IconContrast,
+  IconFolder,
+  IconMic,
+  IconMinus,
+  IconMoon,
+  IconNew,
+  IconPlus,
+  IconRedo,
+  IconShare,
+  IconSliders,
+  IconSun,
+  IconUndo,
+  LogoMark,
+  DurGlyph,
+} from './icons';
+import { SURUM } from '../surum';
 import { ScoreView } from './ScoreView';
 import { clampPos, getEvent } from '../model/edit';
 import { pitchLabel } from '../model/pitch';
@@ -32,6 +51,34 @@ import { DEFAULT_FOLDER_ID } from '../model/factory';
 import { layoutOf, setLayout, staffHasNotes, staffNames, type Layout } from '../model/staves';
 
 const PER_LINE_KEY = 'nota-defteri:satirdaOlcu';
+const ZOOM_KEY = 'nota-defteri:yakinlastirma';
+/** Yakınlaştırma basamakları (nota çizim ölçeğinin çarpanı). */
+const ZOOMS = [0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5];
+const stepZoom = (z: number, d: number) => {
+  const i = ZOOMS.findIndex((x) => Math.abs(x - z) < 0.01);
+  return ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 3 : i) + d))];
+};
+function readZoom(): number {
+  try {
+    const z = Number(localStorage.getItem(ZOOM_KEY));
+    return ZOOMS.some((x) => Math.abs(x - z) < 0.01) ? z : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/** Medya sorgusu (geniş ekran düzeni için). */
+function useMedia(query: string): boolean {
+  const [m, setM] = useState(() => typeof matchMedia === 'function' && matchMedia(query).matches);
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const on = () => setM(mq.matches);
+    mq.addEventListener('change', on);
+    on();
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return m;
+}
 
 function readPerLine(): number {
   try {
@@ -58,6 +105,24 @@ export function App() {
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<SaveStatus>('idle');
   const [perLine, setPerLine] = useState(readPerLine);
+  const [zoom, setZoomState] = useState(readZoom);
+  const setZoom = (z: number) => {
+    setZoomState(z);
+    try {
+      localStorage.setItem(ZOOM_KEY, String(z));
+    } catch {
+      /* yalnız bu oturum */
+    }
+  };
+  /** Geniş ekran (masaüstü, yatay tablet): sağda denetçi ve tuş takımı. */
+  const wide = useMedia('(min-width: 1100px)');
+  /** Telefonda açık panel: eser ayarları ya da paylaş. */
+  const [panel, setPanel] = useState<'eser' | 'paylas' | null>(null);
+  const workspace = useRef<HTMLElement>(null);
+  // Telefonda panel açılınca masanın başına dön (panel sayfanın üstünde açılır).
+  useEffect(() => {
+    if (panel) workspace.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [panel]);
   const [fatal, setFatal] = useState<string | null>(null);
   const [, force] = useState(0);
   const [theme, setTheme] = useState(readTheme);
@@ -346,206 +411,213 @@ export function App() {
   const h = history.current;
   /** Anahtar seçimi imlecin bulunduğu portede. */
   const clefStaff = Math.min(ed.pos.staff ?? 0, project.staves.length - 1);
-  return (
-    <div className="app">
-      <header className="bar">
-        <div className="brand" aria-hidden="true">𝄞</div>
+  const meterLabel = METER_OPTIONS.find((o) => o.id === meterId(project.meter))?.label ?? meterId(project.meter);
+  const togglePanel = (x: 'eser' | 'paylas') => setPanel((cur) => (cur === x ? null : x));
+
+  const eserPanel = (
+    <section className="props" aria-label="Eser bilgileri">
+      <label className="wide">
+        Besteci / söz
+        <input value={project.composer} onChange={(e) => change((p) => ({ ...p, composer: e.target.value }), 'composer')} />
+      </label>
+      <label>
+        Ton
+        <select
+          value={`${project.key.fifths}:${project.key.mode}`}
+          onChange={(e) => {
+            const [f, m] = e.target.value.split(':');
+            change((p) => ({ ...p, key: { fifths: Number(f), mode: m as 'major' | 'minor' } }));
+          }}
+        >
+          {KEY_OPTIONS.map((k) => (
+            <option key={`${k.key.fifths}:${k.key.mode}`} value={`${k.key.fifths}:${k.key.mode}`}>
+              {k.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Usul
+        <select
+          value={meterId(project.meter)}
+          onChange={(e) => {
+            const m = METER_OPTIONS.find((o) => o.id === e.target.value);
+            if (m) change((p) => rebar(p, m.meter));
+          }}
+        >
+          {METER_OPTIONS.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Tempo (♩=)
         <input
-          className="title"
-          aria-label="Eser adı"
-          value={project.title}
-          onChange={(e) => change((p) => ({ ...p, title: e.target.value }), 'title')}
+          type="number"
+          inputMode="numeric"
+          min={20}
+          max={300}
+          value={project.tempo}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (v >= 20 && v <= 300) change((p) => ({ ...p, tempo: v }), 'tempo');
+          }}
         />
-        <button type="button" className="theme" aria-label={THEME_LABEL[theme]} title={THEME_LABEL[theme]} onClick={() => setTheme(nextTheme)}>
-          {THEME_ICON[theme]}
-        </button>
-        <span className={`status status-${status}`} role="status" aria-live="polite" data-testid="save-status">
-          {STATUS_TEXT[status]}
-        </span>
-      </header>
-
-      {fatal && (
-        <p className="warn" role="alert">
-          {fatal}
-        </p>
-      )}
-
-      <nav className="tools" aria-label="Araçlar">
-        <button type="button" onClick={undo} disabled={!h?.canUndo} aria-label="Geri al" title="Geri al (⌘Z)">
-          ↶ <span>Geri al</span>
-        </button>
-        <button type="button" onClick={redo} disabled={!h?.canRedo} aria-label="Yinele" title="Yinele (⇧⌘Z)">
-          ↷ <span>Yinele</span>
-        </button>
-        <button type="button" onClick={() => void newProject()} aria-label="Yeni" title="Mevcut eseri kaydedip yeni eser açar">
-          ＋ <span>Yeni</span>
-        </button>
-        <button type="button" onClick={() => setAudioSheet(true)} aria-label="Sesten nota" title="Kayıttan ya da ses dosyasından nota yaz">
-          🎤 <span>Sesten</span>
-        </button>
-        <button type="button" onClick={() => setPhotoSheet(true)} aria-label="Fotoğraftan nota" title="Nota sayfası fotoğrafından nota yaz">
-          📷 <span>Fotoğraftan</span>
-        </button>
-        <button type="button" className="pick" onClick={() => setSheet(true)} aria-label="Eserler ve klasörler" aria-haspopup="dialog">
-          📁 <span>Eserler</span>
-        </button>
-      </nav>
-
-      <details className="props-box">
-        <summary>Eser ayarları</summary>
-      <section className="props" aria-label="Eser bilgileri">
-        <label>
-          Besteci / söz
-          <input value={project.composer} onChange={(e) => change((p) => ({ ...p, composer: e.target.value }), 'composer')} />
-        </label>
-        <label>
-          Ton
-          <select
-            value={`${project.key.fifths}:${project.key.mode}`}
-            onChange={(e) => {
-              const [f, m] = e.target.value.split(':');
-              change((p) => ({ ...p, key: { fifths: Number(f), mode: m as 'major' | 'minor' } }));
-            }}
-          >
-            {KEY_OPTIONS.map((k) => (
-              <option key={`${k.key.fifths}:${k.key.mode}`} value={`${k.key.fifths}:${k.key.mode}`}>
-                {k.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Usul
-          <select
-            value={meterId(project.meter)}
-            onChange={(e) => {
-              const m = METER_OPTIONS.find((o) => o.id === e.target.value);
-              if (m) change((p) => rebar(p, m.meter));
-            }}
-          >
-            {METER_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Düzen
-          <select
-            value={layoutOf(project)}
-            onChange={(e) => {
-              const to = e.target.value as Layout;
-              const keep = to === 'single' ? 1 : 2;
-              const lost = staffNames(project).filter((_, i) => i >= keep && staffHasNotes(project, i));
-              if (lost.length && !confirm(`${lost.join(', ')} portesindeki notalar silinecek. Devam edilsin mi? (Geri al ile geri getirilebilir.)`)) return;
-              change((p) => setLayout(p, to));
-              setEd((x) => x && { ...x, pos: { bar: x.pos.bar, tick: 0 }, selected: false, last: null });
-            }}
-          >
-            <option value="single">Tek porte (ezgi)</option>
-            <option value="piano">Piyano (iki porte)</option>
-            {layoutOf(project) === 'ensemble' && <option value="ensemble">Partisyon ({project.staves.length} parti)</option>}
-          </select>
-        </label>
-        <label>
-          Nota sistemi
-          <select
-            value={project.system ?? 'bati'}
-            onChange={(e) =>
-              change((p) => {
-                const r = { ...p };
-                if (e.target.value === 'aeu') r.system = 'aeu';
-                else delete r.system;
-                return r;
-              })
+      </label>
+      <label>
+        {project.staves.length > 1 ? `Anahtar (${staffNames(project)[clefStaff]})` : 'Anahtar'}
+        <select
+          value={project.staves[clefStaff].clef}
+          onChange={(e) =>
+            change((p) => ({ ...p, staves: p.staves.map((s, i) => (i === clefStaff ? { ...s, clef: e.target.value as Clef } : s)) }))
+          }
+        >
+          <option value="G">Sol anahtarı</option>
+          <option value="F">Fa anahtarı</option>
+          <option value="C">Do anahtarı (alto, viyola)</option>
+        </select>
+      </label>
+      <label>
+        Düzen
+        <select
+          value={layoutOf(project)}
+          onChange={(e) => {
+            const to = e.target.value as Layout;
+            const keep = to === 'single' ? 1 : 2;
+            const lost = staffNames(project).filter((_, i) => i >= keep && staffHasNotes(project, i));
+            if (lost.length && !confirm(`${lost.join(', ')} portesindeki notalar silinecek. Devam edilsin mi? (Geri al ile geri getirilebilir.)`)) return;
+            change((p) => setLayout(p, to));
+            setEd((x) => x && { ...x, pos: { bar: x.pos.bar, tick: 0 }, selected: false, last: null });
+          }}
+        >
+          <option value="single">Tek porte (ezgi)</option>
+          <option value="piano">Piyano (iki porte)</option>
+          {layoutOf(project) === 'ensemble' && <option value="ensemble">Partisyon ({project.staves.length} parti)</option>}
+        </select>
+      </label>
+      <label>
+        Nota sistemi
+        <select
+          value={project.system ?? 'bati'}
+          onChange={(e) =>
+            change((p) => {
+              const r = { ...p };
+              if (e.target.value === 'aeu') r.system = 'aeu';
+              else delete r.system;
+              return r;
+            })
+          }
+        >
+          <option value="bati">Batı (♯ ♭)</option>
+          <option value="aeu">Türk müziği (AEU koma)</option>
+        </select>
+      </label>
+      <label>
+        Parti
+        <select value={partId} onChange={(e) => setPartId(e.target.value)}>
+          {PARTS.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Satırda ölçü
+        <select
+          value={perLine}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            setPerLine(n);
+            try {
+              localStorage.setItem(PER_LINE_KEY, String(n));
+            } catch {
+              /* ayar yalnız bu oturumda kalır */
             }
-          >
-            <option value="bati">Batı (♯ ♭)</option>
-            <option value="aeu">Türk müziği (AEU koma)</option>
-          </select>
-        </label>
-        <label>
-          {project.staves.length > 1 ? `Anahtar (${staffNames(project)[clefStaff]})` : 'Anahtar'}
-          <select
-            value={project.staves[clefStaff].clef}
-            onChange={(e) =>
-              change((p) => ({ ...p, staves: p.staves.map((s, i) => (i === clefStaff ? { ...s, clef: e.target.value as Clef } : s)) }))
-            }
-          >
-            <option value="G">Sol anahtarı</option>
-            <option value="F">Fa anahtarı</option>
-            <option value="C">Do anahtarı (alto, viyola)</option>
-          </select>
-        </label>
-        <label>
-          Tempo (♩=)
-          <input
-            type="number"
-            inputMode="numeric"
-            min={20}
-            max={300}
-            value={project.tempo}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (v >= 20 && v <= 300) change((p) => ({ ...p, tempo: v }), 'tempo');
-            }}
-          />
-        </label>
-        <div className="transpose" role="group" aria-label="Transpoze">
-          <span>Transpoze (yarım ton)</span>
+          }}
+        >
+          {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="transpose wide" role="group" aria-label="Transpoze">
+        <span>Transpoze (yarım ton)</span>
+        <div className="seg">
           <button type="button" aria-label="Yarım ton aşağı" onClick={() => change((p) => transposeProject(p, -1))}>
             −½
           </button>
           <button type="button" aria-label="Yarım ton yukarı" onClick={() => change((p) => transposeProject(p, 1))}>
             +½
           </button>
-          <small className="muted">
-            ↑ {keyName(transposeKey(project.key, 1))} · ↓ {keyName(transposeKey(project.key, -1))}
-          </small>
         </div>
-        <label>
-          Parti
-          <select value={partId} onChange={(e) => setPartId(e.target.value)}>
-            {PARTS.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Satırda ölçü
-          <select
-            value={perLine}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              setPerLine(n);
-              try {
-                localStorage.setItem(PER_LINE_KEY, String(n));
-              } catch {
-                /* ayar yalnız bu oturumda kalır */
-              }
-            }}
-          >
-            {[2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </label>
-      </section>
-      </details>
-
-      <div className="meta-line">
-        <strong>{project.title || 'Adsız eser'}</strong>
-        {project.composer && <span> · {project.composer}</span>}
-        <span className="muted">
-          {' '}
-          · {keyName(view.key)} · {METER_OPTIONS.find((o) => o.id === meterId(project.meter))?.label ?? meterId(project.meter)} · ♩={project.tempo}
-        </span>
+        <small className="muted">
+          ↑ {keyName(transposeKey(project.key, 1))} · ↓ {keyName(transposeKey(project.key, -1))}
+        </small>
       </div>
+    </section>
+  );
+
+  const exportPanel = <ExportPanel view={view} partName={partMode ? part.name.split(' ')[0] : ''} perLine={perLine} onImport={(p) => void importProject(p)} />;
+  const selHit = ed.active && ed.selected ? getEvent(project, ed.pos) : null;
+  const selection = !partMode && selHit ? <SelectionFields ev={selHit.e} run={run} /> : null;
+  const keypad = (
+    <Keypad
+      dur={ed.dur}
+      onCommand={run}
+      onUndo={undo}
+      canUndo={!!h?.canUndo}
+      tuplet={!!ed.tuplet}
+      aeu={project.system === 'aeu'}
+      staves={staffNames(project)}
+      staff={ed.pos.staff ?? 0}
+    />
+  );
+
+  return (
+    <div className={`app${wide ? ' wide' : ''}`}>
+      <header className="appbar">
+        <span className="brand" title="Nota Defteri">
+          <LogoMark size={30} />
+        </span>
+        <input
+          className="title"
+          aria-label="Eser adı"
+          value={project.title}
+          onChange={(e) => change((p) => ({ ...p, title: e.target.value }), 'title')}
+        />
+        <span className={`status status-${status}`} role="status" aria-live="polite" data-testid="save-status">
+          {STATUS_TEXT[status]}
+        </span>
+        <button type="button" className="icon-btn" aria-label={THEME_LABEL[theme]} title={THEME_LABEL[theme]} onClick={() => setTheme(nextTheme)}>
+          {theme === 'light' ? <IconSun /> : theme === 'dark' ? <IconMoon /> : <IconContrast />}
+        </button>
+      </header>
+
+      <nav className="toolbar" aria-label="Araçlar">
+        <div className="tgroup">
+          <Tool icon={<IconFolder />} label="Eserler" aria="Eserler ve klasörler" onClick={() => setSheet(true)} haspopup />
+          <Tool icon={<IconNew />} label="Yeni" aria="Yeni" title="Mevcut eseri kaydedip yeni eser açar" onClick={() => void newProject()} />
+        </div>
+        <div className="tgroup">
+          <Tool icon={<IconUndo />} label="Geri al" aria="Geri al" title="Geri al (⌘Z)" onClick={undo} disabled={!h?.canUndo} />
+          <Tool icon={<IconRedo />} label="Yinele" aria="Yinele" title="Yinele (⇧⌘Z)" onClick={redo} disabled={!h?.canRedo} />
+        </div>
+        <div className="tgroup">
+          <Tool icon={<IconMic />} label="Sesten" aria="Sesten nota" title="Kayıttan ya da ses dosyasından nota yaz" onClick={() => setAudioSheet(true)} haspopup />
+          <Tool icon={<IconCamera />} label="Fotoğraftan" aria="Fotoğraftan nota" title="Nota sayfası fotoğrafından nota yaz" onClick={() => setPhotoSheet(true)} haspopup />
+        </div>
+        {!wide && (
+          <div className="tgroup">
+            <Tool icon={<IconSliders />} label="Eser" aria="Eser ayarları" onClick={() => togglePanel('eser')} expanded={panel === 'eser'} />
+            <Tool icon={<IconShare />} label="Paylaş" aria="Paylaş / Dışa aktar" onClick={() => togglePanel('paylas')} expanded={panel === 'paylas'} />
+          </div>
+        )}
+      </nav>
 
       <PlayBar
         playing={playing}
@@ -562,73 +634,151 @@ export function App() {
         }}
       />
 
-      {notice && (
-        <p className="notice" role="status">
-          {notice}{' '}
-          <button type="button" className="link" onClick={() => setNotice(null)} aria-label="Bildirimi kapat">
-            ✕
+      {fatal && (
+        <p className="warn" role="alert">
+          {fatal}
+        </p>
+      )}
+
+      <div className="body">
+        <main className="workspace" ref={workspace}>
+          {!wide && panel && (
+            <section className="drawer" aria-label={panel === 'eser' ? 'Eser ayarları' : 'Paylaş / Dışa aktar'}>
+              <header className="drawer-head">
+                <h2>{panel === 'eser' ? 'Eser ayarları' : 'Paylaş / Dışa aktar'}</h2>
+                <button type="button" className="icon-btn" aria-label="Paneli kapat" onClick={() => setPanel(null)}>
+                  <IconClose />
+                </button>
+              </header>
+              {panel === 'eser' ? eserPanel : exportPanel}
+            </section>
+          )}
+
+          {notice && (
+            <p className="notice" role="status">
+              <span>{notice}</span>
+              <button type="button" className="icon-btn" onClick={() => setNotice(null)} aria-label="Bildirimi kapat">
+                <IconClose size={18} />
+              </button>
+            </p>
+          )}
+
+          {!partMode && project.audio && (
+            <AudioTune
+              project={project}
+              onChange={(st) => {
+                change((p) => (p.audio ? transcribe({ ...p.audio, settings: st }, p).project : p));
+                setEd((e) => e && { ...e, active: false, selected: false, last: null });
+              }}
+              onDismiss={() =>
+                change((p) => {
+                  const r = { ...p };
+                  delete r.audio;
+                  return r;
+                })
+              }
+            />
+          )}
+
+          {!partMode && project.photo && (
+            <PhotoReport
+              project={project}
+              onGo={(m) => {
+                const bar = Math.max(0, Math.min(project.measures.length - 1, m - 1));
+                setEd((e) => e && { ...e, active: true, selected: true, pos: { bar, tick: 0 }, last: null });
+                document.querySelectorAll('.score .measure:not([id^="pad-"])')[bar]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+              }}
+              onDismiss={() =>
+                change((p) => {
+                  const r = { ...p };
+                  delete r.photo;
+                  return r;
+                })
+              }
+            />
+          )}
+
+          {partMode && (
+            <p className="part-note" role="note">
+              <strong>{part.name}</strong> partisi gösteriliyor (yazılı perde). Düzenlemek için Eser ayarları → Parti → Konser.
+            </p>
+          )}
+
+          <ScoreView
+            project={view}
+            measuresPerLine={perLine}
+            zoom={zoom}
+            cursor={partMode ? { ...ed, active: false } : ed}
+            onTap={(hit) => !partMode && run({ type: 'tap', ...hit })}
+            playingId={playId}
+            header={
+              <header className="page-head">
+                <h1 className="page-title">{project.title || 'Adsız eser'}</h1>
+                {partMode && <p className="page-part">{part.name}</p>}
+                <div className="page-sub">
+                  <span className="page-tempo" aria-label={`Tempo: dakikada ${project.tempo} dörtlük`}>
+                    <DurGlyph base={4} size={17} /> = {project.tempo}
+                  </span>
+                  {project.composer && <span className="page-composer">{project.composer}</span>}
+                </div>
+              </header>
+            }
+          />
+
+          <footer className="foot">
+            Değişiklikler bu cihazda otomatik kaydedilir · Çalgı sesleri: FluidR3_GM (Frank Wen), CC BY 3.0 · Sürüm {SURUM}
+          </footer>
+        </main>
+
+        {wide && (
+          <aside className="inspector" aria-label="Denetçi">
+            <div className="insp-scroll">
+              {selection && (
+                <section className="insp-sec" aria-label="Seçim">
+                  <h2>Seçim</h2>
+                  {selection}
+                </section>
+              )}
+              <section className="insp-sec" aria-label="Eser ayarları">
+                <h2>Eser ayarları</h2>
+                {eserPanel}
+              </section>
+              <section className="insp-sec" aria-label="Paylaş / Dışa aktar">
+                <h2>Paylaş / Dışa aktar</h2>
+                {exportPanel}
+              </section>
+            </div>
+            {!partMode && keypad}
+          </aside>
+        )}
+      </div>
+
+      {!wide && selection}
+
+      <footer className="statusbar">
+        <span className="sb-pos">
+          {partMode ? (
+            <span className="muted">Parti görünümü: düzenleme kapalı</span>
+          ) : (
+            <Position project={project} ed={ed} />
+          )}
+        </span>
+        <span className="meta-line">
+          {project.composer ? `${project.composer} · ` : ''}
+          {keyName(view.key)} · {meterLabel} · ♩={project.tempo}
+        </span>
+        <span className="zoom" role="group" aria-label="Yakınlaştırma">
+          <button type="button" className="icon-btn" aria-label="Uzaklaştır" disabled={zoom <= ZOOMS[0]} onClick={() => setZoom(stepZoom(zoom, -1))}>
+            <IconMinus size={16} />
           </button>
-        </p>
-      )}
-
-      {!partMode && project.audio && (
-        <AudioTune
-          project={project}
-          onChange={(st) => {
-            change((p) => (p.audio ? transcribe({ ...p.audio, settings: st }, p).project : p));
-            setEd((e) => e && { ...e, active: false, selected: false, last: null });
-          }}
-          onDismiss={() =>
-            change((p) => {
-              const r = { ...p };
-              delete r.audio;
-              return r;
-            })
-          }
-        />
-      )}
-
-      {!partMode && project.photo && (
-        <PhotoReport
-          project={project}
-          onGo={(m) => {
-            const bar = Math.max(0, Math.min(project.measures.length - 1, m - 1));
-            setEd((e) => e && { ...e, active: true, selected: true, pos: { bar, tick: 0 }, last: null });
-            document.querySelectorAll('.score .measure:not([id^="pad-"])')[bar]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          }}
-          onDismiss={() =>
-            change((p) => {
-              const r = { ...p };
-              delete r.photo;
-              return r;
-            })
-          }
-        />
-      )}
-
-      {partMode && (
-        <p className="part-note" role="note">
-          <strong>{part.name}</strong> partisi gösteriliyor (yazılı perde). Düzenlemek için Eser ayarları → Parti → Konser.
-        </p>
-      )}
-
-      <ScoreView
-        project={view}
-        measuresPerLine={perLine}
-        cursor={partMode ? { ...ed, active: false } : ed}
-        onTap={(hit) => !partMode && run({ type: 'tap', ...hit })}
-        playingId={playId}
-      />
-
-      {!partMode && <EditInfo project={project} ed={ed} run={run} />}
-
-      <ExportPanel view={view} partName={partMode ? part.name.split(' ')[0] : ''} perLine={perLine} onImport={(p) => void importProject(p)} />
-
-      <footer className="foot">
-        Nota Defteri · fotoğraf ve çok sesli ses önizlemesi · değişiklikler bu cihazda otomatik kaydedilir
-        <br />
-        Çalgı sesleri: FluidR3_GM (Frank Wen), CC BY 3.0
+          <span className="zoom-val">%{Math.round(zoom * 100)}</span>
+          <button type="button" className="icon-btn" aria-label="Yakınlaştır" disabled={zoom >= ZOOMS[ZOOMS.length - 1]} onClick={() => setZoom(stepZoom(zoom, 1))}>
+            <IconPlus size={16} />
+          </button>
+        </span>
       </footer>
+
+      {!wide && !partMode && keypad}
 
       {photoSheet && (
         <PhotoSheet
@@ -682,61 +832,93 @@ export function App() {
           onClose={() => setSheet(false)}
         />
       )}
-
-      {!partMode && (
-        <Keypad
-          dur={ed.dur}
-          onCommand={run}
-          onUndo={undo}
-          canUndo={!!h?.canUndo}
-          tuplet={!!ed.tuplet}
-          aeu={project.system === 'aeu'}
-          staves={staffNames(project)}
-          staff={ed.pos.staff ?? 0}
-        />
-      )}
     </div>
   );
 }
 
-function EditInfo({ project, ed, run }: { project: Project; ed: EditorState; run: (c: Command) => void }) {
+/** Araç çubuğu düğmesi: simge + (geniş ekranda) yazı. */
+function Tool({
+  icon,
+  label,
+  aria,
+  title,
+  onClick,
+  disabled,
+  haspopup,
+  expanded,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  aria: string;
+  title?: string;
+  onClick: () => void;
+  disabled?: boolean;
+  haspopup?: boolean;
+  expanded?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={`tool${expanded ? ' on' : ''}`}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={aria}
+      title={title ?? aria}
+      aria-haspopup={haspopup ? 'dialog' : undefined}
+      aria-expanded={expanded}
+    >
+      {icon}
+      <span className="tool-label">{label}</span>
+    </button>
+  );
+}
+
+const DUR_NAME: Record<number, string> = { 1: 'Birlik', 2: 'İkilik', 4: 'Dörtlük', 8: 'Sekizlik', 16: 'On altılık', 32: 'Otuz ikilik', 64: 'Altmış dörtlük' };
+
+/** Durum çubuğunda konum: porte · ölçü · imleç/seçim perdesi · süre. */
+function Position({ project, ed }: { project: Project; ed: EditorState }) {
   const hit = ed.active ? getEvent(project, ed.pos) : null;
   const sel = ed.selected && hit ? hit.e : null;
-  if (!ed.active) {
-    return <p className="hint">Yazmak için porteye dokunun: dokunduğunuz yükseklik perdeyi belirler. Notaya dokunursanız seçilir.</p>;
-  }
+  if (!ed.active) return <span className="hint">Yazmak için porteye dokunun: dokunduğunuz yükseklik perdeyi belirler. Notaya dokunursanız seçilir.</span>;
   return (
-    <div className="edit-info" data-testid="edit-info">
-      <span className="where">
-        {project.staves.length > 1 && <>{staffNames(project)[ed.pos.staff ?? 0]} · </>}
-        {ed.pos.bar + 1}. ölçü{ed.tuplet ? ' · Triole' : ''} · {sel ? 'Seçili: ' : 'İmleç: '}
-        <strong>{sel && sel.kind === 'note' ? sel.pitches.map((x) => pitchLabel(x)).join(' + ') : pitchLabel(ed.pitch)}</strong>
+    <span className="where" data-testid="edit-info">
+      {project.staves.length > 1 && <>{staffNames(project)[ed.pos.staff ?? 0]} · </>}
+      {ed.pos.bar + 1}. ölçü{ed.tuplet ? ' · Triole' : ''} · {sel ? 'Seçili: ' : 'İmleç: '}
+      <strong>{sel && sel.kind === 'note' ? sel.pitches.map((x) => pitchLabel(x)).join(' + ') : pitchLabel(ed.pitch)}</strong>
+      <span className="muted">
+        {' '}
+        · {DUR_NAME[ed.dur.base] ?? ''}
+        {ed.dur.dots ? ' (noktalı)' : ''}
       </span>
-      {sel && (
-        <>
-          <label>
-            Akor
-            <input
-              key={`c-${sel.id}`}
-              defaultValue={sel.chord ?? ''}
-              placeholder="Am, D7…"
-              autoCapitalize="off"
-              autoCorrect="off"
-              onChange={(e) => run({ type: 'text', field: 'chord', value: e.target.value })}
-            />
-          </label>
-          {sel.kind === 'note' && (
-            <label>
-              Söz
-              <input
-                key={`l-${sel.id}`}
-                defaultValue={sel.lyric ?? ''}
-                placeholder="hece-"
-                onChange={(e) => run({ type: 'text', field: 'lyric', value: e.target.value })}
-              />
-            </label>
-          )}
-        </>
+    </span>
+  );
+}
+
+/** Seçili notanın akor ve söz alanları (telefonda tuş takımının üstünde, geniş ekranda denetçide). */
+function SelectionFields({ ev: sel, run }: { ev: NonNullable<ReturnType<typeof getEvent>>['e']; run: (c: Command) => void }) {
+  return (
+    <div className="sel-fields" role="group" aria-label="Seçili nota">
+      <label>
+        Akor
+        <input
+          key={`c-${sel.id}`}
+          defaultValue={sel.chord ?? ''}
+          placeholder="Am, D7…"
+          autoCapitalize="off"
+          autoCorrect="off"
+          onChange={(e) => run({ type: 'text', field: 'chord', value: e.target.value })}
+        />
+      </label>
+      {sel.kind === 'note' && (
+        <label>
+          Söz
+          <input
+            key={`l-${sel.id}`}
+            defaultValue={sel.lyric ?? ''}
+            placeholder="hece-"
+            onChange={(e) => run({ type: 'text', field: 'lyric', value: e.target.value })}
+          />
+        </label>
       )}
     </div>
   );

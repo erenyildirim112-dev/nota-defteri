@@ -31,7 +31,7 @@ test('Metronom ayarı hatırlanır', async ({ page }) => {
 
 test('Si♭ partisi: tonu yükseltir, düzenleme kapanır; Konser\'e dönünce geri gelir', async ({ page }) => {
   await ready(page);
-  await page.getByText('Eser ayarları').click();
+  await page.getByRole('button', { name: 'Eser ayarları' }).click();
   await page.getByRole('combobox', { name: /^Parti/ }).selectOption('sib');
   await expect(page.locator('.meta-line')).toContainText('Si minör');
   await expect(page.getByRole('toolbar', { name: 'Nota klavyesi' })).toHaveCount(0);
@@ -42,7 +42,7 @@ test('Si♭ partisi: tonu yükseltir, düzenleme kapanır; Konser\'e dönünce g
 
 test('Transpoze +½: ton adı değişir, geri al eski hale döndürür', async ({ page }) => {
   await ready(page);
-  await page.getByText('Eser ayarları').click();
+  await page.getByRole('button', { name: 'Eser ayarları' }).click();
   await page.getByRole('button', { name: 'Yarım ton yukarı' }).click();
   await expect(page.locator('.meta-line')).toContainText('Si♭ minör');
   await page.getByRole('button', { name: 'Geri al', exact: true }).click();
@@ -51,7 +51,7 @@ test('Transpoze +½: ton adı değişir, geri al eski hale döndürür', async (
 
 test('Dışa aktarma: PDF, PNG, MusicXML, MIDI dosyaları iner; MusicXML geri açılır', async ({ page }) => {
   await ready(page);
-  await page.getByText('Paylaş / Dışa aktar').click();
+  await page.getByRole('button', { name: 'Paylaş / Dışa aktar' }).click();
   const get = async (name: string) => {
     const [d] = await Promise.all([page.waitForEvent('download', { timeout: 30_000 }), page.getByRole('button', { name, exact: true }).click()]);
     return d;
