@@ -269,3 +269,22 @@ tests/e2e/      Playwright
 - **Testler:**
   - Birim (12): röpriz, dolap, :‖:, D.S. al Fine, D.C. al Coda, kısa ara bölümde dolap tercihi, şarkı biçimi (röprizli kıta + nakarat + D.S.), bir notalık fark, tekrarsız eser, esli ölçüler, partisyon, elle konmuş işaretler. Her durumda çalınan sıra açık yazımla aynıdır. Sentezlenmiş ses kaydından: A A B ezgisi röprizle yazılır, "Tek düze" seçilince açık yazılır.
   - Uçtan uca: röprizli ezgi kaydı yüklenir; bildirim "1 röpriz (12 ölçü yerine 8)" olur; ayar şeridinden "Tek düze"ye geçince 12 ölçü çizilir.
+
+### Mikrofon kaydı — iPhone düzeltmesi (8. adımdan sonra)
+- **Hata görünür:** mikrofon açılamazsa neden, "● Kaydı başlat" düğmesinin hemen altında yazar ve ekrana kaydırılır. Önceden pencerenin en altındaydı; telefonda görünmediği için düğme hiçbir şey yapmıyor sanılabiliyordu.
+- **Türkçe neden ve çözüm:**
+  - izin yok: Ayarlar → (Uygulamalar →) Safari → Mikrofon; ya da aA → Web Sitesi Ayarları;
+  - mikrofon bulunamadı;
+  - başka bir uygulama (telefon, FaceTime) mikrofonu kullanıyor;
+  - uygulama içi tarayıcı (WhatsApp, Instagram): Safari'de açın.
+
+  Her durumda "Ses Kayıtları ile kaydedip 📂 Dosya seç" seçeneği önerilir.
+- **Daha dayanıklı kayıt:**
+  - Ses bağlamı dokunuşun içinde, ilk beklemeden önce kurulur ve sürdürülür. iPhone'da bağlam askıda kalınca düzey göstergesi oynamıyor ve kayıt boş kalabiliyordu.
+  - Ses doğrudan örnek olarak alınır; iPhone'un MediaRecorder dosyasını çözmek gerekmez. MediaRecorder yedek olarak kaydeder.
+  - Kısıtlı mikrofon ayarı (gürültü bastırma kapalı) reddedilirse varsayılan ayarla yeniden denenir.
+- **Testler (uçtan uca):**
+  - sahte mikrofonla kayıt (düzey göstergesi oynar);
+  - izin reddi: Türkçe ileti ekranda;
+  - mikrofon erişimi olmayan tarayıcı;
+  - doğrudan örnek alınamayınca MediaRecorder yedeği.

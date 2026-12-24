@@ -90,6 +90,8 @@ test('mikrofondan kayıt (sahte mikrofon) nota yazar', async ({ page }) => {
   const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
   await dlg.getByRole('button', { name: '● Kaydı başlat' }).click();
   await expect(dlg.locator('.rec-time')).toContainText('0:0', { timeout: 10_000 });
+  // Düzey göstergesi oynar (ses bağlamı çalışıyor; iPhone'da askıda kalmamalı)
+  await expect.poll(async () => Number(/width:\s*(\d+)/.exec((await dlg.locator('.meter span').getAttribute('style')) ?? '')?.[1] ?? 0), { timeout: 8000 }).toBeGreaterThan(0);
   await page.waitForTimeout(6000);
   await dlg.getByRole('button', { name: /Bitir/ }).click();
   await expect(page.locator('.notice')).toContainText('Sesten nota hazır', { timeout: 30_000 });
@@ -144,4 +146,47 @@ test('tekrar eden bölüm röprizle yazılır (trafik); "Tek düze" seçilince a
   await expect(measures).toHaveCount(12);
   await page.locator('.tune').getByLabel('Tekrarlar').selectOption('trafik');
   await expect(measures).toHaveCount(8);
+});
+
+test('mikrofon izni yoksa Türkçe neden ve çözüm kayıt düğmesinin hemen altında görünür', async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  await ready(page);
+  await page.getByRole('button', { name: 'Sesten nota' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
+  await dlg.getByRole('button', { name: '● Kaydı başlat' }).click();
+  const err = dlg.getByRole('alert');
+  await expect(err).toContainText('Mikrofon izni verilmedi');
+  await expect(err).toContainText('Safari → Mikrofon');
+  await expect(err).toContainText('Dosya seç');
+  await expect(err).toBeInViewport();
+});
+
+test('uygulama içi tarayıcıda (mikrofon erişimi yok) Safari önerilir', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true });
+  });
+  await ready(page);
+  await page.getByRole('button', { name: 'Sesten nota' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
+  await dlg.getByRole('button', { name: '● Kaydı başlat' }).click();
+  await expect(dlg.getByRole('alert')).toContainText("Safari'de açın");
+});
+
+test('doğrudan örnek alınamazsa MediaRecorder kaydıyla yine nota yazılır', async ({ page }) => {
+  await page.addInitScript(() => {
+    AudioContext.prototype.createScriptProcessor = () => {
+      throw new Error('yok');
+    };
+  });
+  await ready(page);
+  await page.getByRole('button', { name: 'Sesten nota' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
+  await dlg.getByRole('button', { name: '● Kaydı başlat' }).click();
+  await expect(dlg.locator('.rec-time')).toContainText('0:0', { timeout: 10_000 });
+  await page.waitForTimeout(5000);
+  await dlg.getByRole('button', { name: /Bitir/ }).click();
+  await expect(page.locator('.notice')).toContainText('Sesten nota hazır', { timeout: 30_000 });
+  expect(await page.getByTestId('score').locator('svg g.note').count()).toBeGreaterThanOrEqual(3);
 });

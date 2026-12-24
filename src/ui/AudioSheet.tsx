@@ -76,13 +76,14 @@ export function AudioSheet({ onDone, onClose }: Props) {
 
   useEffect(() => () => rec.current?.release(), []);
 
-  const process = async (data: ArrayBuffer, name: string) => {
+  const process = async (input: ArrayBuffer | { samples: Float32Array; sr: number }, name: string) => {
     setPhase('working');
     setError(null);
     try {
       setStage('Ses çözülüyor…');
       setProgress(0.05);
-      const { samples, sr, duration, truncated } = await decodeToMono(data);
+      const { samples, sr, duration, truncated } =
+        input instanceof ArrayBuffer ? await decodeToMono(input) : { ...input, duration: input.samples.length / input.sr, truncated: false };
       if (duration < 1) throw new Error('Kayıt çok kısa.');
       setStage('Perdeler izleniyor…');
       const res = await analyzeInWorker(samples, sr, { kind: settings.kind ?? 'auto', modelUrl: polyModelUrl() }, (p, st) => {
@@ -125,9 +126,9 @@ export function AudioSheet({ onDone, onClose }: Props) {
     rec.current = null;
     if (!r) return;
     try {
-      const blob = await r.stop();
+      const got = await r.stop();
       const when = new Date().toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-      await process(await blob.arrayBuffer(), `Ses kaydı ${when}`);
+      await process('blob' in got ? await got.blob.arrayBuffer() : got, `Ses kaydı ${when}`);
     } catch (e) {
       setError((e as Error).message);
       setPhase('idle');
@@ -173,6 +174,11 @@ export function AudioSheet({ onDone, onClose }: Props) {
                 }}
               />
             </div>
+            {error && (
+              <p className="small err" role="alert" ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>
+                {error}
+              </p>
+            )}
             <div className="props audio-opts">
               <label className="wide">
                 Kayıttaki müzik
@@ -254,11 +260,6 @@ export function AudioSheet({ onDone, onClose }: Props) {
           </div>
         )}
 
-        {error && (
-          <p className="small err" role="alert">
-            {error}
-          </p>
-        )}
       </div>
     </div>
   );
