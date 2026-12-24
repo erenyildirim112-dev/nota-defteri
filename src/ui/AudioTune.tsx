@@ -1,4 +1,4 @@
-import type { AudioSettings, OctaveMode } from '../audio/transcribe';
+import { KIND_LABEL, resolveKind, type AudioSettings, type OctaveMode, type SourceKind } from '../audio/transcribe';
 import { KEY_OPTIONS, keyName } from '../model/pitch';
 import type { Project } from '../model/types';
 import { OCTAVE_LABEL } from './AudioSheet';
@@ -15,6 +15,7 @@ export function AudioTune({ project, onChange, onDismiss }: Props) {
   if (!a) return null;
   const s = a.settings;
   const set = (patch: Partial<AudioSettings>) => onChange({ ...s, ...patch });
+  const ensemble = resolveKind(a) !== 'melody';
   return (
     <section className="tune" aria-label="Sesten nota ayarı">
       <div className="tune-row">
@@ -33,18 +34,41 @@ export function AudioTune({ project, onChange, onDismiss }: Props) {
           ▶
         </button>
       </div>
+      {a.poly && (
+        <div className="tune-row">
+          <select aria-label="Kayıttaki müzik" value={s.kind ?? 'auto'} onChange={(e) => set({ kind: e.target.value as SourceKind, parts: null })}>
+            {(Object.keys(KIND_LABEL) as SourceKind[]).map((k) => (
+              <option key={k} value={k}>
+                {k === 'auto' ? `Otomatik (${ensemble ? 'partisyon' : 'tek ezgi'})` : KIND_LABEL[k]}
+              </option>
+            ))}
+          </select>
+          {ensemble && (
+            <select aria-label="Parti sayısı" value={s.parts ?? 'auto'} onChange={(e) => set({ parts: e.target.value === 'auto' ? null : Number(e.target.value) })}>
+              <option value="auto">Parti: otomatik ({project.staves.length})</option>
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n} parti
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
       <div className="tune-row">
         <select aria-label="En kısa nota" value={s.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 8 | 16 })}>
           <option value={16}>En kısa: 16'lık</option>
           <option value={8}>En kısa: 8'lik</option>
         </select>
-        <select aria-label="Yazım oktavı" value={s.octave} onChange={(e) => set({ octave: e.target.value as OctaveMode })}>
-          {(Object.keys(OCTAVE_LABEL) as OctaveMode[]).map((k) => (
-            <option key={k} value={k}>
-              {OCTAVE_LABEL[k]}
-            </option>
-          ))}
-        </select>
+        {!ensemble && (
+          <select aria-label="Yazım oktavı" value={s.octave} onChange={(e) => set({ octave: e.target.value as OctaveMode })}>
+            {(Object.keys(OCTAVE_LABEL) as OctaveMode[]).map((k) => (
+              <option key={k} value={k}>
+                {OCTAVE_LABEL[k]}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           aria-label="Ton"
           value={s.key ? `${s.key.fifths}:${s.key.mode}` : 'auto'}

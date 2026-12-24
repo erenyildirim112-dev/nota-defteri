@@ -1,13 +1,18 @@
-/** Porte düzeni: tek porte (ezgi) ya da piyano (sağ el Sol anahtarı + sol el Fa anahtarı). */
+/**
+ * Porte düzeni: tek porte (ezgi), piyano (sağ el Sol anahtarı + sol el Fa anahtarı, akolat) ya da
+ * topluluk (adlandırılmış partiler, köşeli ayraç: yaylı dörtlüsü, koro… — sesten nota üretir).
+ */
 import { emptyBar } from './factory';
 import { newId } from './id';
 import type { Project } from './types';
 
-export type Layout = 'single' | 'piano';
+export type Layout = 'single' | 'piano' | 'ensemble';
 
-export const layoutOf = (p: Project): Layout => (p.staves.length > 1 ? 'piano' : 'single');
+export const layoutOf = (p: Project): Layout =>
+  p.staves.length > 2 || p.staves.some((s) => s.name) ? 'ensemble' : p.staves.length > 1 ? 'piano' : 'single';
 
 export function staffNames(p: Project): string[] {
+  if (layoutOf(p) === 'ensemble') return p.staves.map((s, i) => s.name ?? `${i + 1}. parti`);
   return p.staves.length > 1 ? ['Sağ el', 'Sol el'] : ['Ezgi'];
 }
 
@@ -18,7 +23,9 @@ export function staffHasNotes(p: Project, staff: number): boolean {
 
 export function setLayout(p: Project, layout: Layout): Project {
   if (layout === layoutOf(p)) return p;
-  if (layout === 'single') return { ...p, staves: [p.staves[0]] };
+  if (layout === 'single') return { ...p, staves: [stripName(p.staves[0])] };
+  if (layout === 'ensemble') return p; // topluluk düzeni yalnız partisyondan gelir
+  if (layoutOf(p) === 'ensemble') return { ...p, staves: [stripName(p.staves[0]), { ...stripName(p.staves[1]), clef: p.staves[1].clef === 'C' ? 'F' : p.staves[1].clef }] };
   return {
     ...p,
     staves: [
@@ -26,4 +33,10 @@ export function setLayout(p: Project, layout: Layout): Project {
       { id: newId('s'), clef: 'F', voices: [{ id: newId('v'), bars: p.measures.map(() => emptyBar(p.meter)) }] },
     ],
   };
+}
+
+function stripName<T extends { name?: string }>(s: T): T {
+  const { name: _drop, ...rest } = s;
+  void _drop;
+  return rest as T;
 }

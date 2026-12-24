@@ -44,3 +44,42 @@ export function resample(x: Float32Array, from: number, to = ANALYSIS_RATE): Flo
   }
   return out;
 }
+
+/**
+ * Kaliteli yeniden örnekleme: pencereli sinc alçak geçiren süzgeç (Blackman, her yanda 8 sıfır geçişi) ile
+ * kesirli oranda ara değer. Çekirdek tablodan okunur (hızlı). Çok sesli model 22 050 Hz ister; basit
+ * ortalama ile katlanan tiz bileşenler sahte perdeler doğurur.
+ */
+export function resampleHQ(x: Float32Array, from: number, to: number): Float32Array {
+  if (from === to) return x;
+  const ratio = from / to;
+  const fc = Math.min(1, 1 / ratio) * 0.94; // kaynak Nyquist'ine göre kesim
+  const ZC = 8;
+  const half = Math.ceil(ZC / fc); // kaynak örnek cinsinden yarı genişlik
+  const RES = 256;
+  const table = new Float32Array(half * RES + 2);
+  for (let i = 0; i < table.length; i++) {
+    const t = i / RES;
+    const s = t === 0 ? 1 : Math.sin(Math.PI * fc * t) / (Math.PI * fc * t);
+    const w = t >= half ? 0 : 0.42 + 0.5 * Math.cos((Math.PI * t) / half) + 0.08 * Math.cos((2 * Math.PI * t) / half);
+    table[i] = fc * s * w;
+  }
+  const kernel = (d: number) => {
+    const a = Math.abs(d) * RES;
+    const i = Math.floor(a);
+    const f = a - i;
+    return i + 1 < table.length ? table[i] * (1 - f) + table[i + 1] * f : 0;
+  };
+  const n = Math.floor(x.length / ratio);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = i * ratio;
+    const c = Math.floor(p);
+    let acc = 0;
+    const lo = Math.max(0, c - half + 1);
+    const hi = Math.min(x.length - 1, c + half);
+    for (let j = lo; j <= hi; j++) acc += x[j] * kernel(p - j);
+    out[i] = acc;
+  }
+  return out;
+}

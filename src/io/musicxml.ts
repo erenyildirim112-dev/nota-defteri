@@ -10,8 +10,9 @@ import { emptyBar, newMeasureMeta, note, rest } from '../model/factory';
 import { newId } from '../model/id';
 import { AEU_ACCIDENTALS, aeuInfo, keyAlter, KOMA_SEMITONES } from '../model/pitch';
 import { JUMP_TEXT } from '../render/mei';
-import type { Artic, Bar, Barline, Dynamic, DurBase, Duration, Jump, MeasureMeta, Meter, MusicEvent, NoteEvent, Pitch, Project, Step, TupletRef } from '../model/types';
+import type { Artic, Bar, Barline, Clef, Dynamic, DurBase, Duration, Jump, MeasureMeta, Meter, MusicEvent, NoteEvent, Pitch, Project, Step, TupletRef } from '../model/types';
 import { createProject } from '../model/factory';
+import { layoutOf, staffNames } from '../model/staves';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -82,7 +83,8 @@ function pitchXml(pt: Pitch, seen: Map<string, string>, fifths: number): { pitch
   return { pitch, acc: aeu ? `<accidental smufl="${aeu.smufl}">other</accidental>` : `<accidental>${ACC[pt.alter]}</accidental>` };
 }
 
-export function toMusicXml(p: Project): string {
+/** Bir partinin ölçüleri (partinin bütün porteleri). */
+function measuresXml(p: Project, withTempo = true): string {
   const m = p.meter;
   const M = measureTicks(m);
   const additive = m.unit >= 8 && m.groups.length > 1 && new Set(m.groups).size > 1;
@@ -98,14 +100,20 @@ export function toMusicXml(p: Project): string {
     if (isRepeatStart || endingStart) parts.push(barlineXml('left', isRepeatStart ? 'repeat-start-left' : 'none', endingStart));
     if (i === 0) {
       const clefs = p.staves
-        .map((st, si) => `<clef${nStaves > 1 ? ` number="${si + 1}"` : ''}>${st.clef === 'F' ? '<sign>F</sign><line>4</line>' : '<sign>G</sign><line>2</line>'}</clef>`)
+        .map(
+          (st, si) =>
+            `<clef${nStaves > 1 ? ` number="${si + 1}"` : ''}>${st.clef === 'F' ? '<sign>F</sign><line>4</line>' : st.clef === 'C' ? '<sign>C</sign><line>3</line>' : '<sign>G</sign><line>2</line>'}</clef>`,
+        )
         .join('');
       parts.push(
         `<attributes><divisions>${TICKS_PER_QUARTER}</divisions><key><fifths>${p.key.fifths}</fifths><mode>${p.key.mode}</mode></key>` +
           `<time><beats>${additive ? m.groups.join('+') : m.count}</beats><beat-type>${m.unit}</beat-type></time>` +
           `${nStaves > 1 ? `<staves>${nStaves}</staves>` : ''}${clefs}</attributes>`,
-        `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${p.tempo}</per-minute></metronome></direction-type><sound tempo="${p.tempo}"/></direction>`,
       );
+      if (withTempo)
+        parts.push(
+          `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${p.tempo}</per-minute></metronome></direction-type><sound tempo="${p.tempo}"/></direction>`,
+        );
     }
     if (meta.sign === 'segno') parts.push('<direction placement="above"><direction-type><segno/></direction-type><sound segno="s1"/></direction>');
     if (meta.sign === 'coda') parts.push('<direction placement="above"><direction-type><coda/></direction-type><sound coda="c1"/></direction>');
@@ -186,14 +194,30 @@ export function toMusicXml(p: Project): string {
     parts.push(barlineXml('right', meta.right, endingStop));
     out.push(`<measure number="${i + 1}">${parts.join('')}</measure>`);
   });
+  return out.join('');
+}
+
+/**
+ * MusicXML 4.0. Tek porte ve piyano tek partidir (piyano: iki porteli); topluluk partisyonunda her porte
+ * ayrı partidir (adıyla) — MuseScore vb. programlarda partiler ayrı çalgı olarak açılır.
+ */
+export function toMusicXml(p: Project): string {
+  const ensemble = layoutOf(p) === 'ensemble';
+  const names = staffNames(p);
+  const partList = ensemble
+    ? p.staves.map((_, i) => `<score-part id="P${i + 1}"><part-name>${esc(names[i])}</part-name></score-part>`).join('')
+    : `<score-part id="P1"><part-name>${esc(p.title || 'Ezgi')}</part-name></score-part>`;
+  const body = ensemble
+    ? p.staves.map((st, i) => `<part id="P${i + 1}">${measuresXml({ ...p, staves: [st] }, i === 0)}</part>`).join('\n')
+    : `<part id="P1">${measuresXml(p)}</part>`;
   return [
     '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
     '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">',
     '<score-partwise version="4.0">',
     `<work><work-title>${esc(p.title)}</work-title></work>`,
     `<identification>${p.composer ? `<creator type="composer">${esc(p.composer)}</creator>` : ''}<encoding><software>Nota Defteri</software></encoding></identification>`,
-    `<part-list><score-part id="P1"><part-name>${esc(p.title || 'Ezgi')}</part-name></score-part></part-list>`,
-    `<part id="P1">${out.join('')}</part>`,
+    `<part-list>${partList}</part-list>`,
+    body,
     '</score-partwise>',
   ].join('\n');
 }
@@ -238,7 +262,7 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
   let meter: Meter = { count: 4, unit: 4, groups: [1, 1, 1, 1] };
   let fifths = 0;
   let mode: 'major' | 'minor' = 'major';
-  const clefs: ('G' | 'F')[] = ['G'];
+  const clefs: Clef[] = ['G'];
   let nStaves = 1;
   let tempo = 90;
   const metas: MeasureMeta[] = [];
@@ -289,7 +313,8 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
           if (mi === 0)
             for (const c of kids(el, 'clef')) {
               const n = Math.max(1, Number(c.getAttribute('number') ?? 1)) - 1;
-              if (n < 2) clefs[n] = txt(c, 'sign') === 'F' ? 'F' : 'G';
+              const sign = txt(c, 'sign');
+              if (n < 2) clefs[n] = sign === 'F' ? 'F' : sign === 'C' ? 'C' : 'G';
             }
           break;
         }

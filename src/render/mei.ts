@@ -1,4 +1,5 @@
 import { eventTicks, groupBoundaries, measureTicks, TICKS_PER_QUARTER, usesGroupSplit } from '../model/duration';
+import { layoutOf, staffNames } from '../model/staves';
 import { aeuInfo, keyAlter } from '../model/pitch';
 import type { Bar, Barline, Dynamic, Jump, MeasureMeta, MusicEvent, NoteEvent, Pitch, Project } from '../model/types';
 
@@ -234,7 +235,19 @@ export function measureNeed(bar: Bar, meter: Project['meter']): number {
 
 /** Satır başındaki anahtar + armatür + usul genişliği (yaklaşık). */
 export function headerUnits(project: Project): number {
-  return (3.6 + Math.abs(project.key.fifths) * 0.9 + 2.0) * SPACE;
+  const label = layoutOf(project) === 'ensemble' ? Math.max(...staffNames(project).map((n) => n.length)) * 0.8 + 1.5 : 0;
+  return (3.6 + Math.abs(project.key.fifths) * 0.9 + 2.0 + label) * SPACE;
+}
+
+const ABBR: Record<string, string> = { Keman: 'Vl.', Viyola: 'Vla.', Viyolonsel: 'Vc.', Kontrbas: 'Cb.' };
+
+/** Sonraki satırlarda parti adının kısaltması (Keman II → Vl. II, Viyola → Vla.). */
+export function abbreviate(name: string): string {
+  const m = /^(\S+)(?:\s+(.+))?$/.exec(name.trim());
+  if (!m) return name;
+  if (ABBR[m[1]]) return m[2] ? `${ABBR[m[1]]} ${m[2]}` : ABBR[m[1]];
+  if (/^\d+\.$/.test(m[1])) return m[1];
+  return m[1].length > 4 ? `${m[1].slice(0, 3)}.${m[2] ? ` ${m[2]}` : ''}` : name;
 }
 
 /** Ölçüye ait (porteden bağımsız) işaretler: segno/coda ve yönlendirmeler, üst portenin üstüne. */
@@ -300,10 +313,21 @@ function assemble(project: Project, xs: string[], from: number, to: number, betw
   return out.join('');
 }
 
-function wrap(project: Project, section: string): string {
-  const clefOf = (c: string) => (c === 'F' ? 'clef.shape="F" clef.line="4"' : 'clef.shape="G" clef.line="2"');
-  const defs = project.staves.map((st, si) => `<staffDef n="${si + 1}" lines="5" ${clefOf(st.clef)}/>`).join('');
-  const grp = project.staves.length > 1 ? `<staffGrp symbol="brace" bar.thru="true">${defs}</staffGrp>` : `<staffGrp>${defs}</staffGrp>`;
+function wrap(project: Project, section: string, abbr = false): string {
+  const clefOf = (c: string) => (c === 'F' ? 'clef.shape="F" clef.line="4"' : c === 'C' ? 'clef.shape="C" clef.line="3"' : 'clef.shape="G" clef.line="2"');
+  const ensemble = layoutOf(project) === 'ensemble';
+  const names = staffNames(project);
+  const defs = project.staves
+    .map((st, si) => {
+      const attrs = `n="${si + 1}" lines="5" ${clefOf(st.clef)}`;
+      return ensemble ? `<staffDef ${attrs}><label>${esc(abbr ? abbreviate(names[si]) : names[si])}</label></staffDef>` : `<staffDef ${attrs}/>`;
+    })
+    .join('');
+  const grp = ensemble
+    ? `<staffGrp symbol="bracket" bar.thru="false">${defs}</staffGrp>`
+    : project.staves.length > 1
+      ? `<staffGrp symbol="brace" bar.thru="true">${defs}</staffGrp>`
+      : `<staffGrp>${defs}</staffGrp>`;
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">',
@@ -351,7 +375,7 @@ export function projectToMeiLines(project: Project, perLine: number, opts: { pad
     const bars = project.staves.flatMap((st) => st.voices[0].bars.slice(i, i + count));
     const need = Math.max(0, ...bars.map((b) => measureNeed(b, project.meter)));
     // Baştaki <sb/>: Verovio "kodlanmış kesme" kipinde kalsın ve satırı tek sistemde sayfa genişliğine sığdırsın.
-    lines.push({ first: i, count, need, mei: wrap(project, '<sb/>' + assemble(project, xs, i, i + count) + pad) });
+    lines.push({ first: i, count, need, mei: wrap(project, '<sb/>' + assemble(project, xs, i, i + count) + pad, i > 0) });
   }
   return lines;
 }

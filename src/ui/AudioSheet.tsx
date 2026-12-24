@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { analyzeInWorker, decodeToMono, MAX_SECONDS, MicRecorder } from '../audio/input';
-import { DEFAULT_AUDIO_SETTINGS, transcribe, type AudioSettings, type OctaveMode } from '../audio/transcribe';
+import { analyzeInWorker, decodeToMono, MAX_SECONDS, MicRecorder, polyModelUrl } from '../audio/input';
+import { DEFAULT_AUDIO_SETTINGS, KIND_LABEL, transcribe, type AudioSettings, type OctaveMode, type SourceKind } from '../audio/transcribe';
 import { METER_OPTIONS, meterId } from '../model/meter';
 import type { Project } from '../model/types';
 
@@ -41,7 +41,10 @@ export function AudioSheet({ onDone, onClose }: Props) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ bpm: settings.bpm, meter: settings.meter, minNote: settings.minNote, octave: settings.octave }));
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({ bpm: settings.bpm, meter: settings.meter, minNote: settings.minNote, octave: settings.octave, kind: settings.kind }),
+      );
     } catch {
       /* yalnız bu oturum */
     }
@@ -73,16 +76,21 @@ export function AudioSheet({ onDone, onClose }: Props) {
     try {
       setStage('Ses çözülüyor…');
       setProgress(0.05);
-      const { samples, duration, truncated } = await decodeToMono(data);
+      const { samples, sr, duration, truncated } = await decodeToMono(data);
       if (duration < 1) throw new Error('Kayıt çok kısa.');
       setStage('Perdeler izleniyor…');
-      const notes = await analyzeInWorker(samples, (p) => setProgress(0.1 + p * 0.8));
-      if (notes.length < 2) throw new Error('Kayıtta nota bulunamadı. Daha yakından ve gürültüsüz bir ortamda deneyin.');
+      const res = await analyzeInWorker(samples, sr, { kind: settings.kind ?? 'auto', modelUrl: polyModelUrl() }, (p, st) => {
+        setProgress(0.1 + p * 0.8);
+        setStage(st);
+      });
+      if (res.notes.length < 2 && (res.poly?.length ?? 0) < 2) throw new Error('Kayıtta nota bulunamadı. Daha yakından ve gürültüsüz bir ortamda deneyin.');
       setStage('Nota yazılıyor…');
       setProgress(0.95);
-      const { project, info } = transcribe({ name, duration, notes, settings });
-      const parts = [`${info.noteCount} nota`, `♩=${info.bpm}`];
+      const { project, info } = transcribe({ name, duration, notes: res.notes, ...(res.poly ? { poly: res.poly } : {}), settings });
+      const parts =
+        info.mode === 'ensemble' ? [`${info.parts.length} parti (${info.parts.join(', ')})`, `${info.noteCount} nota`, `♩=${info.bpm}`] : [`${info.noteCount} nota`, `♩=${info.bpm}`];
       if (info.shift) parts.push(info.shift > 0 ? 'bir oktav yukarı yazıldı' : 'bir oktav aşağı yazıldı');
+      if (res.polyError && settings.kind !== 'melody') parts.push(`bütün sesler çözümlenemedi (${res.polyError}); yalnız ezgi yazıldı`);
       if (truncated) parts.push(`ilk ${MAX_SECONDS / 60} dakika alındı`);
       onDone(project, parts.join(' · '));
     } catch (e) {
@@ -134,8 +142,8 @@ export function AudioSheet({ onDone, onClose }: Props) {
         {phase === 'idle' && (
           <>
             <p className="small muted">
-              Ezgi (şarkı, ıslık, tek çalgı) notaya çevrilir; eşlikli kayıtlarda ve şarkı dosyalarında da en baskın ezgi izlenir. En iyi sonuç için telefonu ağzınızdan bir karış uzakta tutun. En fazla{' '}
-              {MAX_SECONDS / 60} dakika.
+              Tek ezgi (şarkı, ıslık, tek çalgı) ya da bir topluluğun (yaylı grubu, koro, oda müziği) bütün partileri notaya çevrilir: her parti
+              ayrı portede, kendi ses alanında. Şarkılarda telefonu ağzınızdan bir karış uzakta tutun. En fazla {MAX_SECONDS / 60} dakika.
             </p>
             <div className="audio-src">
               <button type="button" className="rec" onClick={() => void startRecording()}>
@@ -158,6 +166,16 @@ export function AudioSheet({ onDone, onClose }: Props) {
               />
             </div>
             <div className="props audio-opts">
+              <label className="wide">
+                Kayıttaki müzik
+                <select aria-label="Kayıttaki müzik" value={settings.kind ?? 'auto'} onChange={(e) => set({ kind: e.target.value as SourceKind })}>
+                  {(Object.keys(KIND_LABEL) as SourceKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label>
                 Tempo
                 <input

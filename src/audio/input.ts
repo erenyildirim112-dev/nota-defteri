@@ -1,5 +1,4 @@
-import type { RawNote } from './notes';
-import { ANALYSIS_RATE, resample } from './pitch';
+import type { Analysis, AnalyzeOptions, Progress } from './analyze';
 
 /** Kayıt/dosya üst sınırı (tarif: 2–5 dk). */
 export const MAX_SECONDS = 300;
@@ -7,8 +6,8 @@ export const MAX_SECONDS = 300;
 type AC = typeof AudioContext;
 const audioCtor = (): AC => window.AudioContext ?? (window as unknown as { webkitAudioContext: AC }).webkitAudioContext;
 
-/** Ses ya da video dosyasını (m4a, mp3, wav, mov, mp4…) 16 kHz mono örneklere çevirir. */
-export async function decodeToMono(data: ArrayBuffer): Promise<{ samples: Float32Array; duration: number; truncated: boolean }> {
+/** Ses ya da video dosyasını (m4a, mp3, wav, mov, mp4…) mono örneklere çevirir (dosyanın kendi örnekleme hızında). */
+export async function decodeToMono(data: ArrayBuffer): Promise<{ samples: Float32Array; sr: number; duration: number; truncated: boolean }> {
   const ctx = new (audioCtor())();
   try {
     const buf = await new Promise<AudioBuffer>((ok, err) =>
@@ -20,11 +19,14 @@ export async function decodeToMono(data: ArrayBuffer): Promise<{ samples: Float3
       const ch = buf.getChannelData(c);
       for (let i = 0; i < len; i++) mono[i] += ch[i] / buf.numberOfChannels;
     }
-    return { samples: resample(mono, buf.sampleRate, ANALYSIS_RATE), duration: len / buf.sampleRate, truncated: len < buf.length };
+    return { samples: mono, sr: buf.sampleRate, duration: len / buf.sampleRate, truncated: len < buf.length };
   } finally {
     void ctx.close?.();
   }
 }
+
+/** Çok sesli modelin adresi (uygulamanın yayınlandığı yere göre). */
+export const polyModelUrl = () => new URL('modeller/basic-pitch/model.json', document.baseURI).href;
 
 /** Mikrofon kaydı (MediaRecorder). iPhone'da audio/mp4 üretir. Düzey göstergesi için `level()` (0–1). */
 export class MicRecorder {
@@ -93,21 +95,21 @@ export class MicRecorder {
 }
 
 /** Çözümlemeyi işçide yapar; işçi açılamazsa ana iş parçacığında. */
-export async function analyzeInWorker(samples: Float32Array, onProgress: (p: number) => void): Promise<RawNote[]> {
+export async function analyzeInWorker(samples: Float32Array, sr: number, opts: AnalyzeOptions, onProgress: Progress): Promise<Analysis> {
   try {
     const w = new Worker(new URL('./audio.worker.ts', import.meta.url), { type: 'module' });
-    return await new Promise<RawNote[]>((ok, err) => {
+    return await new Promise<Analysis>((ok, err) => {
       w.onmessage = (e) => {
-        if (e.data.kind === 'progress') onProgress(e.data.p);
-        else if (e.data.kind === 'done') ok(e.data.notes);
+        if (e.data.kind === 'progress') onProgress(e.data.p, e.data.stage);
+        else if (e.data.kind === 'done') ok(e.data.res);
         else err(new Error(e.data.message));
       };
       w.onerror = (e) => err(new Error(e.message || 'işçi hatası'));
       const copy = samples.slice(); // kopya gönderilir: işçi çökerse ana iş parçacığında yeniden denenebilir
-      w.postMessage({ samples: copy, sr: ANALYSIS_RATE }, [copy.buffer]);
+      w.postMessage({ samples: copy, sr, opts }, [copy.buffer]);
     }).finally(() => w.terminate());
   } catch {
-    const { analyze } = await import('./transcribe');
-    return analyze(samples, ANALYSIS_RATE, onProgress);
+    const { analyzeAll } = await import('./analyze');
+    return analyzeAll(samples, sr, opts, onProgress);
   }
 }

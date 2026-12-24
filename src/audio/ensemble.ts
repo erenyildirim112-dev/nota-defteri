@@ -27,23 +27,29 @@ export interface QNote {
   end: number;
   midi: number;
   amp: number;
+  /** Daha pes, daha güçlü bir sesin üst harmoniği olabilir (oktav, on ikili, iki oktav) */
+  ghost?: boolean;
 }
 
 interface Prep extends PolyNote {
   frag: boolean;
   bass: boolean;
+  ghost: boolean;
   cl: number;
 }
 
 interface Cluster {
   t: number;
   w: number;
+  /** Uzun seslerin ağırlığı: Σ güç·√süre (bölünme parçaları birleşik sayılır) — uzun sesler güçlü zamanda başlar */
+  long: number;
   members: number[];
 }
 
 const overlapOf = (a: { on: number; off: number }, b: { on: number; off: number }) => Math.max(0, Math.min(a.off, b.off) - Math.max(a.on, b.on));
 
-const GHOST = Number((globalThis as { process?: { env: Record<string, string> } }).process?.env?.GHOST ?? 0.45);
+/** Harmonik hayalet: temel sesin oktavı/onikilisi/iki oktavı, ondan bu oran kadar zayıf (ve kendisi zayıf). */
+const GHOST = 0.45;
 
 /** Kısa, aralık dışı ve harmonik hayalet notaları ayıklar. */
 export function cleanPoly(raw: PolyNote[]): PolyNote[] {
@@ -81,7 +87,7 @@ export function polyphony(notes: PolyNote[]): number {
 }
 
 export function prepare(notes: PolyNote[]): { ns: Prep[]; clusters: Cluster[] } {
-  const ns: Prep[] = notes.map((n) => ({ ...n, frag: false, bass: false, cl: -1 })).sort((a, b) => a.on - b.on || b.midi - a.midi);
+  const ns: Prep[] = notes.map((n) => ({ ...n, frag: false, bass: false, ghost: false, cl: -1 })).sort((a, b) => a.on - b.on || b.midi - a.midi);
   for (let i = 0; i < ns.length; i++) {
     const n = ns[i];
     // Aynı perdenin hemen bitişinde başlıyorsa: uzun notanın bölünmüş parçası olabilir.
@@ -95,13 +101,29 @@ export function prepare(notes: PolyNote[]): { ns: Prep[]; clusters: Cluster[] } 
     // Bas: başlangıcından hemen sonra kendisinden pes çalan başka ses yok.
     const probe = n.on + 0.06;
     n.bass = !ns.some((m) => m !== n && m.on <= probe && m.off > probe && m.midi < n.midi);
+    // Harmonik kuşkusu: altında, ondan önce başlamış belirgin biçimde güçlü bir temel ses var.
+    n.ghost = ns.some((m) => {
+      const iv = n.midi - m.midi;
+      return (iv === 12 || iv === 19 || iv === 24) && m.on <= n.on + 0.06 && n.amp < GHOST_SUS * m.amp && overlapOf(n, m) >= 0.5 * (n.off - n.on);
+    });
+  }
+  // Bölünme zinciri: bir notanın, kendisine bitişik aynı perde parçalarıyla birlikte bittiği an.
+  const chainEnd = new Float64Array(ns.length);
+  const nextByMidi = new Map<number, number>();
+  for (let i = ns.length - 1; i >= 0; i--) {
+    const n = ns[i];
+    chainEnd[i] = n.off;
+    const j = nextByMidi.get(n.midi);
+    if (j !== undefined && ns[j].frag && ns[j].on - n.off <= 0.05) chainEnd[i] = Math.max(n.off, chainEnd[j]);
+    nextByMidi.set(n.midi, i);
   }
   const clusters: Cluster[] = [];
   for (let i = 0; i < ns.length; i++) {
     const n = ns[i];
     const last = clusters[clusters.length - 1];
     // Tek bağlantılı kümeleme: art arda girişler 35 ms'den yakınsa aynı küme (en çok 90 ms yayılım).
-    if (!last || n.on - ns[last.members[last.members.length - 1]].on > 0.035 || n.on - ns[last.members[0]].on > 0.09) clusters.push({ t: 0, w: 0, members: [i] });
+    if (!last || n.on - ns[last.members[last.members.length - 1]].on > 0.035 || n.on - ns[last.members[0]].on > 0.09)
+      clusters.push({ t: 0, w: 0, long: 0, members: [i] });
     else last.members.push(i);
   }
   clusters.forEach((c, ci) => {
@@ -114,6 +136,7 @@ export function prepare(notes: PolyNote[]): { ns: Prep[]; clusters: Cluster[] } 
       sw += w;
       st += w * n.on;
       c.w += w;
+      if (!n.frag) c.long += n.amp * (n.bass ? 1.6 : 1) * Math.sqrt(Math.min(3, chainEnd[i] - n.on));
     }
     c.t = sw > 0 ? st / sw : ns[c.members[0]].on;
   });
@@ -134,7 +157,25 @@ export interface OnsetTrack {
 }
 
 const SKIP = 2.2;
-const FRAG_ONSET = Number((globalThis as { process?: { env: Record<string, string> } }).process?.env?.FRAGO ?? 0.65);
+/** Harmonik kuşkusu: altındaki temel sesin bu oranından zayıfsa (fazla ses olduğunda ilk o atılır). */
+const GHOST_SUS = 0.6;
+/** Önselden fazla parti için o kadar sesin birlikte duyulduğu sürenin en az payı. */
+const PRIOR_SHARE = 0.4;
+/** Uzun seslerin güçlü zamanda başlaması ağırlığı. */
+const SAL = 0.25;
+/** İlk girişin zayıf zamanda olma cezası (öncül ölçü yine mümkün). */
+const FIRST = 0.4;
+/** Bu ağırlıktan güçlü girişler atlanmaz. */
+const SKIP_MAX = 1;
+/** Işın araması: en iyiden bu kadar kötü durumlar sürdürülmez. */
+const BEAM = 25;
+/**
+ * Aynı perdenin bitişik yeniden girişi (bölünme parçası mı, yeniden çekilen yay mı?): ritme bağlıysa ve
+ * giriş olasılığı yüksekse ya da vuruşa düşüyor ve olasılık orta düzeydeyse ayrı nota sayılır
+ * (eşlikteki "pam-pam" tekrarları); yoksa önceki notayla birleşir.
+ */
+const FRAG_ONSET = 0.65;
+const BEAT_ONSET = 0.55;
 /** Bu ağırlığın altındaki girişler yalnız bölünme parçası ya da çok zayıf sestir. */
 const REAL_W = 0.25;
 /** Bir girişten önce en çok kaç giriş atlanabilir (+1). */
@@ -144,7 +185,7 @@ const BACK = 5;
  * Girişlerin küresel ritim çözümü (trackGrid'in çok sesli karşılığı): durum = (ölçü içi konum, yerel tempo);
  * bir giriş, önceki 1–3 girişten birinden gelebilir (aradakiler ağırlıkları kadar cezayla atlanır).
  */
-export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Meter, lastLen = 0): OnsetTrack {
+export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Meter, endTime = 0): OnsetTrack {
   const n = cl.length;
   const flat = (t: number) => t;
   if (!n) return { pos: [], anchored: [], downbeat: 0, cost: 0, density: 0, map: flat };
@@ -155,31 +196,50 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
   const STEP = 0.015;
   const K = 20;
   const U = 2 * K + 1;
-  const uOf = (j: number) => u0 * Math.exp((j - K) * STEP);
+  const uArr = Float64Array.from({ length: U }, (_, j) => u0 * Math.exp((j - K) * STEP));
+  const uOf = (j: number) => uArr[j];
   const S = M * U;
+  // Süre karmaşıklığı ve senkop ağırlığı tablodan (iç döngü sıcak).
+  const DMAX = 8 * M;
+  const cx = Float64Array.from({ length: DMAX + 1 }, (_, d) => 0.5 * complexity(d, upb));
+  const sq = Float64Array.from({ length: DMAX + 1 }, (_, d) => 0.35 * Math.sqrt(d / upb));
   // Ölçek: gerçek girişlerin (yalnız bölünme parçasından oluşmayan) ortanca ağırlığı.
   const ws = cl.map((c) => c.w).filter((w) => w >= REAL_W).sort((a, b) => a - b);
   const wMed = ws[ws.length >> 1] || 1;
   const strength = cl.map((c) => Math.min(3, Math.max(0.3, c.w / wMed)));
   const costs: Float64Array[] = [];
   const first = new Float64Array(S);
-  for (let r = 0; r < M; r++) for (let j = 0; j < U; j++) first[r * U + j] = 0.8 * weak[r] * strength[0] + 0.01 * (j - K) ** 2;
+  // Uzun sesin başladığı konumun zayıflığı: ölçü başı 0, yarım ölçü/grup 0,35, vuruş 0,6, ara 1.
+  const beatU = beatUnits(meter, unit);
+  const weakL = weak.map((w, r) => (r === 0 ? 0 : w <= 0.1 ? 0.35 : r % beatU === 0 ? 0.6 : 1));
+  const rootBeat = Float64Array.from(uArr, (u) => 1 / Math.sqrt(u * beatU));
+  for (let r = 0; r < M; r++)
+    for (let j = 0; j < U; j++) first[r * U + j] = FIRST * weak[r] * strength[0] + SAL * weakL[r] * cl[0].long * rootBeat[j] + 0.01 * (j - K) ** 2;
   costs.push(first);
   const backS = new Int32Array(n * S).fill(-1);
   const backD = new Int16Array(n * S);
   const backB = new Int8Array(n * S);
   for (let k = 1; k < n; k++) {
     const next = new Float64Array(S).fill(Infinity);
+    const lk = cl[k].long;
     let skipCost = 0;
     for (let b = 1; b <= BACK && k - b >= 0; b++) {
-      if (b > 1) skipCost += SKIP * cl[k - b + 1].w;
+      if (b > 1) {
+        // Yalnız zayıf girişler atlanabilir (gerçek bir akor atlanmaz): arama da böylece küçülür.
+        // Güçlü bir giriş yalnız aynı akorun bölünmüş parçasıysa (bu girişe çok yakınsa) atlanabilir.
+        if (cl[k - b + 1].w >= SKIP_MAX && cl[k].t - cl[k - b + 1].t > 0.12) break;
+        skipCost += SKIP * cl[k - b + 1].w;
+      }
       const prev = costs[k - b];
+      let floor = Infinity;
+      for (let q = 0; q < S; q++) if (prev[q] < floor) floor = prev[q];
+      const limit = floor + BEAM;
       const obs = cl[k].t - cl[k - b].t;
       const sigma = 0.035 + 0.05 * obs;
       for (let r = 0; r < M; r++)
         for (let j = 0; j < U; j++) {
           const c0 = prev[r * U + j];
-          if (c0 === Infinity) continue;
+          if (!(c0 <= limit)) continue;
           for (let j2 = Math.max(0, j - 2); j2 <= Math.min(U - 1, j + 2); j2++) {
             const u = uOf(j2);
             const ct = c0 + skipCost + 0.7 * (j2 - j) ** 2 + 0.004 * (j2 - K) ** 2;
@@ -187,7 +247,8 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
             for (let d = Math.max(1, Math.floor(x) - 1); d <= Math.ceil(x) + 1; d++) {
               const e = (obs - d * u) / sigma;
               const r2 = (r + d) % M;
-              const c = ct + 0.5 * e * e + 0.6 * weak[r2] * strength[k] + 0.5 * complexity(d, upb) + 0.35 * weak[r] * Math.sqrt(d / upb);
+              const dd = d <= DMAX ? d : DMAX;
+              const c = ct + 0.5 * e * e + 0.6 * weak[r2] * strength[k] + SAL * weakL[r2] * lk * rootBeat[j2] + cx[dd] + weak[r] * sq[dd];
               const s2 = r2 * U + j2;
               if (c < next[s2]) {
                 next[s2] = c;
@@ -202,7 +263,8 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
     costs.push(next);
     if (k > BACK) costs[k - BACK - 1] = costs[k - BACK - 1].subarray(0, 0) as Float64Array; // bellek: yalnız son BACK gerekir
   }
-  // Son: son 1–3 kümeden biri (sonrakiler atlanır); bitiş ölçü çizgisine denk gelirse ödül.
+  // Son: son birkaç kümeden biri (sonrakiler atlanır). Bütün seslerin bittiği an (en yakın vuruşa) bir
+  // ölçü çizgisine denk geliyorsa ödül: eserler genellikle tam ölçüyle biter.
   const beat = beatUnits(meter, unit);
   let best = -1;
   let bestK = n - 1;
@@ -214,8 +276,8 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
     for (let s = 0; s < S; s++) {
       if (!(cs[s] < Infinity)) continue;
       const r = Math.floor(s / U);
-      const dl = Math.max(1, Math.round(lastLen / uOf(s % U)));
-      const end = r + Math.ceil(dl / beat) * beat;
+      const dl = Math.max(1, (endTime - cl[k].t) / uOf(s % U));
+      const end = r + Math.max(1, Math.round(dl / beat)) * beat;
       const c = cs[s] + tail - (end % M === 0 ? 1.2 : 0);
       if (c < bestC) {
         bestC = c;
@@ -279,14 +341,14 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
 }
 
 /** Otomatik tempo: tahmin ile yarısı/iki katı ritim çözümüyle karşılaştırılır (bkz. chooseTempo). */
-export function chooseOnsetTempo(cl: Cluster[], unit: number, meter: Meter, lastLen: number): { bpm: number; track: OnsetTrack } {
+export function chooseOnsetTempo(cl: Cluster[], unit: number, meter: Meter, endTime: number): { bpm: number; track: OnsetTrack } {
   const pseudo: RawNote[] = cl.filter((c) => c.w >= REAL_W).map((c) => ({ on: c.t, off: c.t + 0.1, midi: 60, cents: 0 }));
   const base = estimateTempo(pseudo, unit);
   let best: { bpm: number; track: OnsetTrack; score: number } | null = null;
   for (const f of [1, 2, 0.5]) {
     const bpm = Math.round(base * f * 2) / 2;
     if (bpm < 40 || bpm > 220) continue;
-    const track = trackOnsets(cl, bpm, unit, meter, lastLen);
+    const track = trackOnsets(cl, bpm, unit, meter, endTime);
     // Yoğunluk önseli: girişler arası en yaygın aralık çoğunlukla vuruş ya da yarım vuruştur. Bütün girişleri
     // iki vuruşta bir olan yazım (dörtlüklerin ikilik görünmesi, iki kat tempo) seyrektir.
     const dens = Math.log2(track.density);
@@ -297,7 +359,7 @@ export function chooseOnsetTempo(cl: Cluster[], unit: number, meter: Meter, last
 }
 
 /** Notaları ızgaraya yerleştirir; ritme oturmayan bölünme parçalarını önceki notayla birleştirir. */
-function quantize(ns: Prep[], cl: Cluster[], tr: OnsetTrack): QNote[] {
+function quantize(ns: Prep[], cl: Cluster[], tr: OnsetTrack, beat: number): QNote[] {
   const out: (QNote & { src: Prep })[] = [];
   const lastOf = new Map<number, QNote & { src: Prep }>();
   for (const n of ns) {
@@ -305,27 +367,36 @@ function quantize(ns: Prep[], cl: Cluster[], tr: OnsetTrack): QNote[] {
     const end = Math.max(at + 1, Math.round(tr.map(n.off)));
     const prev = lastOf.get(n.midi);
     // Bölünme parçası: ritme bağlanmamışsa ya da girişi belirsizse (yeniden yay çekişi değil) birleştirilir.
-    if (n.frag && prev && (!tr.anchored[n.cl] || n.onset < FRAG_ONSET) && prev.end >= at - 1) {
+    const onBeat = (((at + tr.downbeat) % beat) + beat) % beat === 0;
+    const keep = tr.anchored[n.cl] && (n.onset >= FRAG_ONSET || (onBeat && n.onset >= BEAT_ONSET));
+    if (n.frag && prev && !keep && prev.end >= at - 1) {
       prev.end = Math.max(prev.end, end);
       continue;
     }
-    const q = { at, end, midi: n.midi, amp: n.amp, src: n };
+    const q = { at, end, midi: n.midi, amp: n.amp, ghost: n.ghost, src: n };
     out.push(q);
     lastOf.set(n.midi, q);
   }
   void cl;
-  return out.map(({ at, end, midi, amp }) => ({ at, end, midi, amp }));
+  return out.map(({ at, end, midi, amp, ghost }) => ({ at, end, midi, amp, ghost }));
 }
 
-/** Parti sayısı: çok sesliliğin yaygın (%85'lik) değeri, 1–6. */
-export function partCount(qs: QNote[]): number {
+/**
+ * Parti sayısı: çok sesliliğin yaygın (%85'lik) değeri, 1–6. Önsel verilirse (yaylı grubu: 4) ondan
+ * fazlası ancak o kadar ses sürenin önemli bir bölümünde birlikte duyuluyorsa seçilir: harmonik
+ * hayaletleri ve yankı kuyrukları ara sıra fazladan bir ses gibi görünür.
+ */
+export function partCount(qs: QNote[], prior = 0): number {
   if (!qs.length) return 1;
   const T = Math.max(...qs.map((q) => q.end));
   const cnt = new Int16Array(T + 1);
-  for (const q of qs) for (let t = Math.max(0, q.at); t < q.end; t++) cnt[t]++;
+  // Bırakılan sesin kuyruğu (yankı, yay kalkışı) sayılmasın: her nota bir birim kısa sayılır.
+  for (const q of qs) for (let t = Math.max(0, q.at); t < Math.max(q.at + 1, q.end - 1); t++) cnt[t]++;
   const vals = Array.from(cnt).filter((c) => c > 0).sort((a, b) => a - b);
   if (!vals.length) return 1;
-  return Math.max(1, Math.min(6, vals[Math.floor(vals.length * 0.85)]));
+  let K = Math.max(1, Math.min(6, vals[Math.floor(vals.length * 0.85)]));
+  while (prior && K > prior && vals.filter((v) => v >= K).length < PRIOR_SHARE * vals.length) K--;
+  return K;
 }
 
 /**
@@ -362,8 +433,10 @@ export function assignParts(qs: QNote[], K: number): QNote[][] {
     const g = groups.get(q.at);
     if (g) {
       const same = g.find((x) => x.midi === q.midi);
-      if (same) same.end = Math.max(same.end, q.end);
-      else g.push(q);
+      if (same) {
+        same.end = Math.max(same.end, q.end);
+        same.ghost = same.ghost && q.ghost;
+      } else g.push(q);
     } else groups.set(q.at, [q]);
   }
   const CHORD = 3;
@@ -401,7 +474,7 @@ export function assignParts(qs: QNote[], K: number): QNote[][] {
         if (cur === Infinity) continue;
         if (v < K) relax(i, v + 1, cur, 0);
         if (i < m) {
-          relax(i + 1, v, cur + 6 + 4 * g[i].amp, 3);
+          relax(i + 1, v, cur + (g[i].ghost ? 1 + 2 * g[i].amp : 6 + 4 * g[i].amp), 3);
           if (v < K) {
             relax(i + 1, v + 1, cur + c[i][v], 1);
             relax(i + 1, v, cur + c[i][v] + CHORD, 2);
@@ -509,13 +582,14 @@ export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResu
   const unit = o.minNote === 8 ? 240 : 120;
   const clean = cleanPoly(raw);
   const { ns, clusters } = prepare(clean);
-  const lastLen = ns.length ? Math.max(...ns.filter((n) => n.cl === clusters.length - 1).map((n) => n.off - n.on)) : 0;
-  const auto = chooseOnsetTempo(clusters, unit, o.meter, lastLen);
+  // Bitiş: güçlü seslerin (bölünme parçası olmayan) en geç bittiği an.
+  const endTime = ns.reduce((m, n) => (n.frag || n.amp < 0.35 ? m : Math.max(m, n.off)), 0);
+  const auto = chooseOnsetTempo(clusters, unit, o.meter, endTime);
   const autoBpm = auto.bpm;
   const bpm = Math.round((o.bpm ?? autoBpm) * o.tempoFactor * 2) / 2;
-  const track = bpm === autoBpm ? auto.track : trackOnsets(clusters, bpm, unit, o.meter, lastLen);
-  const qs = quantize(ns, clusters, track);
-  const K = o.parts ?? partCount(qs);
+  const track = bpm === autoBpm ? auto.track : trackOnsets(clusters, bpm, unit, o.meter, endTime);
+  const qs = quantize(ns, clusters, track, beatUnits(o.meter, unit));
+  const K = o.parts ?? partCount(qs, o.kind === 'strings' ? 4 : 0);
   let parts = assignParts(qs, K);
   if (o.parts === null) parts = parts.filter((p) => p.length > 0);
   if (!parts.length) parts = [[]];
@@ -527,7 +601,13 @@ export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResu
   const downbeat = (((track.downbeat + o.downbeatShift * step) % M) + M) % M;
   const lines = parts.map((p) => partLine(p));
   const lastEnd = Math.max(1, ...lines.flatMap((l) => l.map((x) => x.at + x.len)));
-  const total = Math.ceil((lastEnd + downbeat) / M) * M;
+  let total = Math.ceil((lastEnd + downbeat) / M) * M;
+  // Son seslerin yankısı ölçü çizgisini bir vuruştan az aşıyorsa (yeni giriş yoksa) son ölçü çizgisinde biter.
+  const lastBar = total - M - downbeat;
+  if (lastBar > 0 && lastEnd - lastBar <= step && !lines.some((l) => l.some((x) => x.at >= lastBar))) {
+    for (const l of lines) for (const x of l) x.len = Math.min(x.len, lastBar - x.at);
+    total -= M;
+  }
   const grid: EnsembleResult['grid'] = [];
   const out = lines.map((line, pi) => {
     const events: MusicEvent[] = [];

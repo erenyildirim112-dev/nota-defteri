@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HUMAN, MELODIES, synthesize } from '../unit/ses/synth';
+import { ENSEMBLES, synthStrings } from '../unit/ses/yayli';
 
 function wav(samples: Float32Array, sr: number): Buffer {
   const b = Buffer.alloc(44 + samples.length * 2);
@@ -27,6 +28,9 @@ const { samples } = synthesize(MELODIES[0], HUMAN, 3, 44_100);
 const dir = mkdtempSync(join(tmpdir(), 'nota-ses-'));
 const wavPath = join(dir, 'Türkü denemesi.wav');
 writeFileSync(wavPath, wav(samples, 44_100));
+// Yaylı dörtlüsü (Keman I-II, Viyola, Viyolonsel), 44.1 kHz.
+const quartetPath = join(dir, 'Dörtlü provası.wav');
+writeFileSync(quartetPath, wav(synthStrings(ENSEMBLES[1], { reverb: 1.2 }, 1, 44_100).samples, 44_100));
 
 test.use({
   launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wavPath}`] },
@@ -83,4 +87,33 @@ test('mikrofondan kayıt (sahte mikrofon) nota yazar', async ({ page }) => {
   await expect(page.locator('.notice')).toContainText('Sesten nota hazır', { timeout: 30_000 });
   await expect(page.getByLabel('Eser adı')).toHaveValue(/^Ses kaydı/);
   expect(await page.getByTestId('score').locator('svg g.note').count()).toBeGreaterThanOrEqual(5);
+});
+
+test('yaylı grubu kaydı: bütün partiler ayrı portelerde (adlar, viyola Do anahtarı); parti sayısı ayarı', async ({ page }) => {
+  test.setTimeout(120_000);
+  await ready(page);
+  await page.getByRole('button', { name: 'Sesten nota' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
+  await dlg.getByLabel('Kayıttaki müzik').selectOption('strings');
+  await dlg.getByTestId('audio-file').setInputFiles(quartetPath);
+  await expect(page.locator('.notice')).toContainText('4 parti (Keman I, Keman II, Viyola, Viyolonsel)', { timeout: 90_000 });
+  await expect(page.getByLabel('Eser adı')).toHaveValue('Dörtlü provası');
+  const score = page.getByTestId('score');
+  for (const name of ['Keman I', 'Keman II', 'Viyola', 'Viyolonsel']) await expect(score.locator('svg').getByText(name, { exact: true }).first()).toBeVisible();
+  const measures = score.locator('svg g.measure:not([id^="pad-"])');
+  const staves = score.locator('svg g.measure:not([id^="pad-"]) g.staff');
+  await expect.poll(async () => (await staves.count()) / (await measures.count())).toBe(4);
+  // 3/4, ♩≈96
+  const tempo = Number((await page.locator('.tune .tune-label').first().textContent())!.match(/♩=(\d+)/)![1]);
+  expect(tempo).toBeGreaterThanOrEqual(92);
+  expect(tempo).toBeLessThanOrEqual(100);
+  // Ayar şeridi: 3 partiye indir
+  await page.getByLabel('Parti sayısı').selectOption('3');
+  await expect.poll(async () => (await staves.count()) / (await measures.count())).toBe(3);
+  // Eser ayarlarında düzen "Partisyon", anahtar seçimi imlecin portesinde
+  await page.locator('.props-box > summary').click();
+  await expect(page.getByLabel('Düzen')).toHaveValue('ensemble');
+  // Tek ezgiye geç: tek porte
+  await page.getByLabel('Kayıttaki müzik').selectOption('melody');
+  await expect.poll(async () => (await staves.count()) / (await measures.count())).toBe(1);
 });

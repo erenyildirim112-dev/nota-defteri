@@ -82,11 +82,14 @@ export interface Voice {
   bars: Bar[];
 }
 
-export type Clef = 'G' | 'F';
+/** G: Sol anahtarı, F: Fa anahtarı (4. çizgi), C: Do anahtarı (alto, 3. çizgi — viyola). */
+export type Clef = 'G' | 'F' | 'C';
 
 export interface Staff {
   id: string;
   clef: Clef;
+  /** Parti adı (topluluk partisyonunda: Keman I, Viyola…). Yoksa düzene göre ad verilir. */
+  name?: string;
   voices: Voice[];
 }
 

@@ -7,7 +7,7 @@ import { loadGraphModel, type GraphModel } from '@tensorflow/tfjs-converter';
 
 let cached: Promise<{ tf: typeof tf; model: GraphModel }> | null = null;
 
-export function testModel(backend = process.env.TF_ARKA ?? 'cpu') {
+export function testModel(backend = process.env.TF_ARKA ?? 'wasm') {
   cached ??= (async () => {
     if (backend === 'wasm') {
       const wasm = await import('@tensorflow/tfjs-backend-wasm');

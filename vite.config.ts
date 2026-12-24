@@ -42,6 +42,12 @@ export default defineConfig({
             options: { cacheName: 'nota-motoru', expiration: { maxEntries: 4 } },
           },
           {
+            // Çok sesli model ve WebAssembly dosyaları: ilk "bütün partiler" çözümlemesinde indirilir.
+            urlPattern: /(\/modeller\/[\w-]+\/[\w.-]+|\/assets\/[\w.-]+\.wasm)$/,
+            handler: 'CacheFirst',
+            options: { cacheName: 'nota-model', expiration: { maxEntries: 12 } },
+          },
+          {
             // Çalgı örnekleri: ilk çalmada indirilir, sonra çevrimdışı çalar.
             urlPattern: /\/sesler\/[\w-]+\/[\w-]+\.mp3$/,
             handler: 'CacheFirst',

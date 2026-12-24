@@ -99,7 +99,7 @@ export function nearestOctave(step: Step, ref: Pitch, fifths: number): Pitch {
   return best;
 }
 
-/** Portenin en alt çizgisindeki notanın diyatonik sırası: Sol anahtarı Mi4, Fa anahtarı Sol2. */
-export function bottomLine(clef: 'G' | 'F'): number {
-  return clef === 'G' ? diatonic({ step: 'E', octave: 4 }) : diatonic({ step: 'G', octave: 2 });
+/** Portenin en alt çizgisindeki notanın diyatonik sırası: Sol anahtarı Mi4, Fa anahtarı Sol2, Do (alto) anahtarı Fa3. */
+export function bottomLine(clef: 'G' | 'F' | 'C'): number {
+  return clef === 'G' ? diatonic({ step: 'E', octave: 4 }) : clef === 'C' ? diatonic({ step: 'F', octave: 3 }) : diatonic({ step: 'G', octave: 2 });
 }

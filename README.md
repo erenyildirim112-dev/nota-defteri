@@ -212,3 +212,41 @@ tests/e2e/      Playwright
 - **Testler:**
   - Birim: değiştirici kuralları (diyezli/bemollü ton, natürel, oktav, bağ, akor); eski yanıt uyumu; öncül; ölçü esi; süsleme; işaretler; piyano; sorunlu ölçü bulma; ikinci okumanın uygulanması ve reddedilmesi; işlem hattı (başarı, hata, iptal, eski sunucu); sunucuda ikinci okuma isteğinin doğrulanması; bilinen açılarda eğiklik tahmini.
   - Uçtan uca: 3° eğik "fotoğraf" iki şeride ayrılır; piyano okuması iki porte çizer; süresi tutmayan ölçü otomatik olarak yeniden okunur.
+
+### Sesten nota — çok sesli kayıt, partisyon (8. adımdan sonra)
+- **Bütün sesler, partilere ayrılmış.** Bir yaylı grubu (ya da başka bir topluluk) kaydı yüklenince duyulan bütün sesler yazılır. Her parti ayrı portede, adıyla gösterilir (Keman I, Keman II, Viyola, Viyolonsel; beşinci ses pesteyse Kontrbas). Portelerin önünde köşeli ayraç bulunur. Viyolanın anahtarı Do (alto) anahtarıdır.
+- **Çok sesli perde tanıma:** Spotify'ın açık kaynaklı Basic Pitch modeli (Apache-2.0; `public/modeller/basic-pitch/LICENSE.txt`). Model tarayıcıda TensorFlow.js ile, Web Worker içinde çalışır; arka uç WASM, olmazsa CPU. Kayıt 22 050 Hz'e yüksek kaliteli (pencereli sinc) yöntemle örneklenir. Model (~0,9 MB) ve TensorFlow.js WASM dosyası (~0,4 MB) ilk kullanımda indirilir ve çevrimdışı önbelleğe alınır.
+- **Kayıttaki müzik** seçeneği (🎙 penceresinde ve sonuç ayar şeridinde):
+  - Otomatik: ortalama eş zamanlı ses sayısına bakar, tek ezgi mi topluluk mu karar verir.
+  - Tek ezgi: şarkı ya da tek çalgı için eski yol.
+  - Yaylı grubu: tüm partiler, yaylı adları ve anahtarlarıyla.
+  - Başka topluluk: tüm partiler, "1. parti, 2. parti…" adlarıyla.
+- **Oktav istikrarı:** partiye ayırma her giriş anında bir dinamik programlamayla yapılır. Hesaba katılanlar:
+  - partinin bir önceki perdesine uzaklık;
+  - partinin ses alanı ("evi", perde dağılımından);
+  - partilerin birbirini geçmesi;
+  - aynı partide üst üste binme.
+  Böylece bir parti oktav atlamaz ve iki parti birbirine karışmaz. Daha pes bir sesin oktav, on ikili ya da iki oktav üstünde duyulan zayıf harmonik "hayaletleri" ayıklanır. Ayıklanamazsa ilk o atılır.
+- **Başlangıç ve ölçü başı (notalar kaymaz):** bütün seslerin ortak girişlerinden tek bir ritim ızgarası çıkarılır. Bunun için Viterbi araması kullanılır: tempo ve ölçü içi konum birlikte izlenir, uzun sesler güçlü zamana yerleştirilir, eserin ölçü çizgisinde bitmesi ödüllendirilir. Tempo ×2 / ×½ karışıklığı ortalama nota yoğunluğuyla çözülür. Kayıttaki sessiz baş atılır. Öncül (anakruz) ölçü bulunur. Uzun notanın titreşimden bölünen parçaları birleştirilir; aynı perdenin yeniden yay çekilerek çalınması ayrı nota kalır.
+- **Parti sayısı** kendiliğinden bulunur: çok sesliliğin yaygın değeri. Yaylı grubunda 4'ten fazlası ancak o kadar ses sürenin önemli bir bölümünde birlikte duyuluyorsa seçilir. Ayar şeridindeki "Parti sayısı" ile 1–6 arası elle seçilebilir.
+- **Partisyon düzeni:** "Düzen" menüsünde "Partisyon (N parti)" görünür. Piyanoya geçilirse ilk iki porte kalır; notası silinecek porteler önce sorulur. Anahtar menüsü imlecin bulunduğu portenin anahtarını değiştirir ve Do anahtarını da sunar. Sonraki satırlarda parti adları kısaltılır (Vl. I, Vla., Vc.).
+- **MusicXML:** partisyon her porte için ayrı `<part>` olarak, adlarıyla dışa aktarılır. Do anahtarı `C`/3 olarak yazılır ve okunur. Çok partili MusicXML içe aktarılırken şimdilik yalnız ilk parti alınır (uyarı verilir).
+- **Hız:** telefonda (Chromium ölçümü) 14 saniyelik dörtlü kaydının çözümlemesi ~5 saniye sürer. Ayar değiştirmek modeli yeniden çalıştırmaz; 5 dakikalık bir kayıtta yeniden yazım yaklaşık 1 saniyedir.
+- **Sınırlar:**
+  - Kontrbas duyulduğu gibi yazılır; bir oktav yukarı yazım uygulanmaz.
+  - Aynı perdeyi çalan iki parti (ör. viyola ile viyolonsel teklisi) tek ses gibi duyulur; nota partilerden birine yazılır.
+  - Gerçek oktav katlamaları zayıf çalınırsa harmonikten ayırt edilemeyebilir.
+- **Testler:**
+  - Birim: sentetik yaylı dörtlüsü, 4 eser (koral, ezgi + eşlik 3/4, öncüllü sekizlikler, öncüllü 6/8) × 2 tohum × yankılı/yankısız = 16 kayıt; gerçek Basic Pitch modeli Node'da WASM ile çalışır. Ölçüt notanın perdesi ve ölçüdeki konumunun birebir tutmasıdır; tempo, ölçü başı ve öncül doğru olmalıdır. Sonuçlar:
+
+    | Ölçüt | Sonuç |
+    | --- | --- |
+    | Tempo ve ölçü başı | 16 kaydın hepsinde doğru |
+    | Parti sayısı | 16 kaydın hepsinde 4 |
+    | Notaların bulunması (ortalama) | %82 |
+    | Kesinlik | %88 |
+    | Doğru partide | %94 |
+    | Oktav karışması | 16 kayıtta toplam 11 nota |
+
+    Ayrıca: eser dönüşümü (adlar, anahtarlar, eşit ölçü sayısı, parti sayısı ayarı), MusicXML/MEI çıktısı, piyano düzenine geçiş, tek ezgi kayıtlarının yine tek ezgi sayılması, örnekleme dönüştürücüsü.
+  - Uçtan uca: 44,1 kHz yankılı dörtlü WAV yüklenir. Dört adlı porte, viyola Do anahtarı, tempo, parti sayısını 3'e indirme ve tek ezgiye dönme denetlenir.

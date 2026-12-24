@@ -238,6 +238,7 @@ html { touch-action: manipulation; }
 .sheet .rec { background: var(--accent); color: #fff; border-color: var(--accent); }
 .sheet .rec.on { background: var(--ink); border-color: var(--ink); color: var(--paper); min-height: 56px; font-size: 17px; }
 .audio-opts { padding: 0; }
+.audio-opts .wide { grid-column: 1 / -1; }
 .recording, .working { display: grid; gap: 10px; text-align: center; padding: 8px 0; }
 .rec-time { font-size: 36px; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
 .meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }

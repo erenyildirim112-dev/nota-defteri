@@ -344,6 +344,8 @@ export function App() {
   }
 
   const h = history.current;
+  /** Anahtar seçimi imlecin bulunduğu portede. */
+  const clefStaff = Math.min(ed.pos.staff ?? 0, project.staves.length - 1);
   return (
     <div className="app">
       <header className="bar">
@@ -434,13 +436,16 @@ export function App() {
             value={layoutOf(project)}
             onChange={(e) => {
               const to = e.target.value as Layout;
-              if (to === 'single' && staffHasNotes(project, 1) && !confirm('Sol el portesindeki notalar silinecek. Devam edilsin mi? (Geri al ile geri getirilebilir.)')) return;
+              const keep = to === 'single' ? 1 : 2;
+              const lost = staffNames(project).filter((_, i) => i >= keep && staffHasNotes(project, i));
+              if (lost.length && !confirm(`${lost.join(', ')} portesindeki notalar silinecek. Devam edilsin mi? (Geri al ile geri getirilebilir.)`)) return;
               change((p) => setLayout(p, to));
               setEd((x) => x && { ...x, pos: { bar: x.pos.bar, tick: 0 }, selected: false, last: null });
             }}
           >
             <option value="single">Tek porte (ezgi)</option>
             <option value="piano">Piyano (iki porte)</option>
+            {layoutOf(project) === 'ensemble' && <option value="ensemble">Partisyon ({project.staves.length} parti)</option>}
           </select>
         </label>
         <label>
@@ -461,15 +466,16 @@ export function App() {
           </select>
         </label>
         <label>
-          {project.staves.length > 1 ? 'Anahtar (sağ el)' : 'Anahtar'}
+          {project.staves.length > 1 ? `Anahtar (${staffNames(project)[clefStaff]})` : 'Anahtar'}
           <select
-            value={project.staves[0].clef}
+            value={project.staves[clefStaff].clef}
             onChange={(e) =>
-              change((p) => ({ ...p, staves: p.staves.map((s, i) => (i === 0 ? { ...s, clef: e.target.value as Clef } : s)) }))
+              change((p) => ({ ...p, staves: p.staves.map((s, i) => (i === clefStaff ? { ...s, clef: e.target.value as Clef } : s)) }))
             }
           >
             <option value="G">Sol anahtarı</option>
             <option value="F">Fa anahtarı</option>
+            <option value="C">Do anahtarı (alto, viyola)</option>
           </select>
         </label>
         <label>
@@ -619,7 +625,7 @@ export function App() {
       <ExportPanel view={view} partName={partMode ? part.name.split(' ')[0] : ''} perLine={perLine} onImport={(p) => void importProject(p)} />
 
       <footer className="foot">
-        Nota Defteri · fotoğraf iyileştirmesi önizlemesi · değişiklikler bu cihazda otomatik kaydedilir
+        Nota Defteri · fotoğraf ve çok sesli ses önizlemesi · değişiklikler bu cihazda otomatik kaydedilir
         <br />
         Çalgı sesleri: FluidR3_GM (Frank Wen), CC BY 3.0
       </footer>
