@@ -183,12 +183,12 @@ export function framesToNotes(frames: Frame[], opts: NoteOptions = {}): RawNote[
     return { on: x.on, off: x.off, midi: m, cents: Math.round((x.center - Math.round(m)) * 100) };
   });
 
-  // Vibrato, kayarak girişler ve çarpmalar (süsleme): 100 ms'den kısa, sonrakine bitişik, ±2 yarım ton içindeki parçacık sonrakine katılır.
+  // Vibrato, kayarak girişler ve çarpmalar (süsleme): 95 ms'den kısa, sonrakine bitişik, ±2 yarım ton içindeki parçacık sonrakine katılır.
   const merged: RawNote[] = [];
   for (let k = 0; k < notes.length; k++) {
     const x = notes[k];
     const next = notes[k + 1];
-    if (x.off - x.on < 0.1 && next && next.on - x.off < 0.03 && Math.abs(next.midi - x.midi) <= 2.5) {
+    if (x.off - x.on < 0.095 && next && next.on - x.off < 0.03 && Math.abs(next.midi - x.midi) <= 2.5) {
       next.on = x.on;
       continue;
     }

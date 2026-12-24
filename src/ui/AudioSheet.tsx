@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { analyzeInWorker, decodeToMono, MAX_SECONDS, MicRecorder, polyModelUrl } from '../audio/input';
 import { DEFAULT_AUDIO_SETTINGS, KIND_LABEL, transcribe, type AudioSettings, type OctaveMode, type SourceKind } from '../audio/transcribe';
 import { METER_OPTIONS, meterId } from '../model/meter';
+import { mesgul, SURUM } from '../surum';
 import type { Project } from '../model/types';
 
 interface Props {
@@ -17,9 +18,15 @@ export const TRAFIK_LABEL = {
 
 const SETTINGS_KEY = 'nota-defteri:sestenAyar';
 
+/** Kayıtlı ayarın sürümü: 2'den önce en kısa nota 16'lıktı (her açılışta kaydedildiği için yeni varsayılanı, 32'liği, ezmesin). */
+const SETTINGS_VERSION = 2;
+
 function readSettings(): AudioSettings {
   try {
-    return { ...DEFAULT_AUDIO_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}'), tempoFactor: 1, downbeatShift: 0, key: null };
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+    if (saved.v !== SETTINGS_VERSION) delete saved.minNote;
+    delete saved.v;
+    return { ...DEFAULT_AUDIO_SETTINGS, ...saved, tempoFactor: 1, downbeatShift: 0, key: null };
   } catch {
     return DEFAULT_AUDIO_SETTINGS;
   }
@@ -43,13 +50,16 @@ export function AudioSheet({ onDone, onClose }: Props) {
   const [level, setLevel] = useState(0);
   const [time, setTime] = useState(0);
   const rec = useRef<MicRecorder | null>(null);
+  /** Ses yolu sessizse (iPhone'da kesintiye uğrayan ses bağlamı) uyarı ve teknik durum */
+  const [silentWarn, setSilentWarn] = useState<string | null>(null);
+  const nextRevive = useRef(1.2);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         SETTINGS_KEY,
-        JSON.stringify({ bpm: settings.bpm, meter: settings.meter, minNote: settings.minNote, octave: settings.octave, kind: settings.kind, trafik: settings.trafik }),
+        JSON.stringify({ v: SETTINGS_VERSION, bpm: settings.bpm, meter: settings.meter, minNote: settings.minNote, octave: settings.octave, kind: settings.kind, trafik: settings.trafik }),
       );
     } catch {
       /* yalnız bu oturum */
@@ -60,12 +70,22 @@ export function AudioSheet({ onDone, onClose }: Props) {
   useEffect(() => {
     if (phase !== 'recording') return;
     let raf = 0;
+    nextRevive.current = 1.2;
+    setSilentWarn(null);
     const tick = () => {
       const r = rec.current;
       if (!r) return;
       setLevel(r.level());
       const t = r.elapsed();
       setTime(t);
+      // Ses yolu sayısal olarak sessizse bağlamı yeniden kur; düzelmezse kullanıcıyı uyar.
+      if (r.silent()) {
+        if (t >= nextRevive.current) {
+          nextRevive.current = t + 1.3;
+          void r.revive();
+        }
+        if (t >= 4) setSilentWarn(r.diagnosis());
+      } else if (t > 0.5) setSilentWarn(null);
       if (t >= MAX_SECONDS) void stopRecording();
       else raf = requestAnimationFrame(tick);
     };
@@ -75,6 +95,15 @@ export function AudioSheet({ onDone, onClose }: Props) {
   }, [phase]);
 
   useEffect(() => () => rec.current?.release(), []);
+
+  // Kayıt ya da çözümleme sürerken sayfa yeni sürüme yenilenmesin.
+  useEffect(() => {
+    if (phase === 'idle') return;
+    mesgul.n++;
+    return () => {
+      mesgul.n--;
+    };
+  }, [phase]);
 
   const process = async (input: ArrayBuffer | { samples: Float32Array; sr: number }, name: string) => {
     setPhase('working');
@@ -125,6 +154,7 @@ export function AudioSheet({ onDone, onClose }: Props) {
     const r = rec.current;
     rec.current = null;
     if (!r) return;
+    setSilentWarn(null);
     try {
       const got = await r.stop();
       const when = new Date().toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -214,7 +244,8 @@ export function AudioSheet({ onDone, onClose }: Props) {
               </label>
               <label>
                 En kısa nota
-                <select value={settings.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 8 | 16 })}>
+                <select value={settings.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 32 | 16 | 8 })}>
+                  <option value={32}>Otuz ikilik</option>
                   <option value={16}>On altılık</option>
                   <option value={8}>Sekizlik</option>
                 </select>
@@ -247,11 +278,20 @@ export function AudioSheet({ onDone, onClose }: Props) {
               <span style={{ width: `${Math.round(Math.sqrt(level) * 100)}%` }} />
             </div>
             <p className="small muted">Kaydediliyor… Bitirince nota yazılır. ({mmss(MAX_SECONDS - time)} kaldı)</p>
+            {silentWarn && (
+              <p className="small err" role="alert">
+                Mikrofondan ses gelmiyor (gösterge oynamıyor). Başka bir uygulama (telefon, FaceTime, ses kaydı) mikrofonu kullanıyor olabilir; onu
+                kapatıp yeniden deneyin. Yine olmazsa kaydı iPhone'un Ses Kayıtları uygulamasıyla yapıp "📂 Dosya seç" ile yükleyin.
+                <span className="diag"> Teknik durum: {silentWarn}</span>
+              </p>
+            )}
             <button type="button" className="rec on" onClick={() => void stopRecording()}>
               ■ Bitir ve nota yaz
             </button>
           </div>
         )}
+
+        {phase === 'idle' && <p className="small muted surum">Sürüm {SURUM}</p>}
 
         {phase === 'working' && (
           <div className="working" role="status" aria-live="polite">

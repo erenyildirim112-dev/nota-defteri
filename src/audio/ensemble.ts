@@ -17,7 +17,7 @@ import type { Clef, KeySig, Meter, MusicEvent } from '../model/types';
 import { detectKey, spellMidi } from './key';
 import type { RawNote } from './notes';
 import type { PolyNote } from './poly';
-import { beatUnits, complexity, estimateTempo, weakness } from './rhythm';
+import { beatUnits, complexity, estimateTempo, gridUnit, phaseOf, weakness } from './rhythm';
 
 export type EnsembleKind = 'strings' | 'ensemble';
 
@@ -185,7 +185,7 @@ const BACK = 5;
  * Girişlerin küresel ritim çözümü (trackGrid'in çok sesli karşılığı): durum = (ölçü içi konum, yerel tempo);
  * bir giriş, önceki 1–3 girişten birinden gelebilir (aradakiler ağırlıkları kadar cezayla atlanır).
  */
-export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Meter, endTime = 0): OnsetTrack {
+export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Meter, endTime = 0, phase?: number): OnsetTrack {
   const n = cl.length;
   const flat = (t: number) => t;
   if (!n) return { pos: [], anchored: [], downbeat: 0, cost: 0, density: 0, map: flat };
@@ -214,7 +214,13 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
   const weakL = weak.map((w, r) => (r === 0 ? 0 : w <= 0.1 ? 0.35 : r % beatU === 0 ? 0.6 : 1));
   const rootBeat = Float64Array.from(uArr, (u) => 1 / Math.sqrt(u * beatU));
   for (let r = 0; r < M; r++)
-    for (let j = 0; j < U; j++) first[r * U + j] = FIRST * weak[r] * strength[0] + SAL * weakL[r] * cl[0].long * rootBeat[j] + 0.01 * (j - K) ** 2;
+    for (let j = 0; j < U; j++)
+      first[r * U + j] =
+        phase === undefined
+          ? FIRST * weak[r] * strength[0] + SAL * weakL[r] * cl[0].long * rootBeat[j] + 0.01 * (j - K) ** 2
+          : r === phase % M
+            ? 0.01 * (j - K) ** 2
+            : Infinity;
   costs.push(first);
   const backS = new Int32Array(n * S).fill(-1);
   const backD = new Int16Array(n * S);
@@ -326,7 +332,8 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
     anchored[a.k] = true;
     posOf[a.k] = ap[i].pos;
   });
-  for (let i = 0; i < n; i++) if (!anchored[i]) posOf[i] = Math.round(map(cl[i].t));
+  const fine = Math.max(1, Math.round(120 / unit));
+  for (let i = 0; i < n; i++) if (!anchored[i]) posOf[i] = snapFine(map(cl[i].t), fine);
   // Yoğunluk: güçlü bağlı girişler arası ortanca aralık (vuruş).
   const strongAt: number[] = [];
   anchors.forEach((a, i) => {
@@ -341,14 +348,14 @@ export function trackOnsets(cl: Cluster[], bpm: number, unit: number, meter: Met
 }
 
 /** Otomatik tempo: tahmin ile yarısı/iki katı ritim çözümüyle karşılaştırılır (bkz. chooseTempo). */
-export function chooseOnsetTempo(cl: Cluster[], unit: number, meter: Meter, endTime: number): { bpm: number; track: OnsetTrack } {
+export function chooseOnsetTempo(cl: Cluster[], unit: number, meter: Meter, endTime: number, phase?: number): { bpm: number; track: OnsetTrack } {
   const pseudo: RawNote[] = cl.filter((c) => c.w >= REAL_W).map((c) => ({ on: c.t, off: c.t + 0.1, midi: 60, cents: 0 }));
-  const base = estimateTempo(pseudo, unit);
+  const base = estimateTempo(pseudo, Math.max(unit, 120));
   let best: { bpm: number; track: OnsetTrack; score: number } | null = null;
   for (const f of [1, 2, 0.5]) {
     const bpm = Math.round(base * f * 2) / 2;
     if (bpm < 40 || bpm > 220) continue;
-    const track = trackOnsets(cl, bpm, unit, meter, endTime);
+    const track = trackOnsets(cl, bpm, unit, meter, endTime, phase);
     // Yoğunluk önseli: girişler arası en yaygın aralık çoğunlukla vuruş ya da yarım vuruştur. Bütün girişleri
     // iki vuruşta bir olan yazım (dörtlüklerin ikilik görünmesi, iki kat tempo) seyrektir.
     const dens = Math.log2(track.density);
@@ -359,12 +366,23 @@ export function chooseOnsetTempo(cl: Cluster[], unit: number, meter: Meter, endT
 }
 
 /** Notaları ızgaraya yerleştirir; ritme oturmayan bölünme parçalarını önceki notayla birleştirir. */
-function quantize(ns: Prep[], cl: Cluster[], tr: OnsetTrack, beat: number): QNote[] {
+/**
+ * 32'lik ızgarada konum: on altılık çizgisine yuvarlanır; ancak 32'lik ara noktaya çok yakınsa (±`tol` birim) orada kalır.
+ * Yankı ve yay girişinin gecikmesi notaları bir 32'lik geç düşürmesin. `fine` = on altılık başına birim.
+ */
+function snapFine(x: number, fine: number, tol = 0.1): number {
+  if (fine <= 1) return Math.round(x);
+  const odd = Math.round(x);
+  if (odd % fine !== 0 && Math.abs(x - odd) < tol) return odd;
+  return Math.round(x / fine) * fine;
+}
+
+function quantize(ns: Prep[], cl: Cluster[], tr: OnsetTrack, beat: number, fine: number): QNote[] {
   const out: (QNote & { src: Prep })[] = [];
   const lastOf = new Map<number, QNote & { src: Prep }>();
   for (const n of ns) {
     const at = tr.pos[n.cl];
-    const end = Math.max(at + 1, Math.round(tr.map(n.off)));
+    const end = Math.max(at + 1, snapFine(tr.map(n.off), fine, 0));
     const prev = lastOf.get(n.midi);
     // Bölünme parçası: ritme bağlanmamışsa ya da girişi belirsizse (yeniden yay çekişi değil) birleştirilir.
     const onBeat = (((at + tr.downbeat) % beat) + beat) % beat === 0;
@@ -562,7 +580,7 @@ export interface EnsembleOptions {
   tempoFactor: number;
   downbeatShift: number;
   meter: Meter;
-  minNote: 16 | 8;
+  minNote: 32 | 16 | 8;
   key: KeySig | null;
   parts: number | null;
   kind: EnsembleKind;
@@ -573,22 +591,27 @@ export interface EnsembleResult {
   autoBpm: number;
   key: KeySig;
   downbeat: number;
+  /** Izgara birimi (tick): 32'lik 60, 16'lık 120, 8'lik 240 */
+  unit: number;
   parts: (PartInfo & { events: MusicEvent[]; notes: number })[];
   /** Bütün partilerin notaları (ızgara), test ve bilgi için */
   grid: { part: number; at: number; len: number; midi: number }[];
 }
 
 export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResult {
-  const unit = o.minNote === 8 ? 240 : 120;
+  const unit = gridUnit(o.minNote);
+  const M = Math.round(measureTicks(o.meter) / unit);
+  // Ölçü ilk girişle başlar; kaydırma ölçü çizgilerini on altılık adımlarla kaydırır (tempo değişmez).
+  const phase = phaseOf(o.downbeatShift, unit, M);
   const clean = cleanPoly(raw);
   const { ns, clusters } = prepare(clean);
   // Bitiş: güçlü seslerin (bölünme parçası olmayan) en geç bittiği an.
   const endTime = ns.reduce((m, n) => (n.frag || n.amp < 0.35 ? m : Math.max(m, n.off)), 0);
-  const auto = chooseOnsetTempo(clusters, unit, o.meter, endTime);
+  const auto = chooseOnsetTempo(clusters, unit, o.meter, endTime, 0);
   const autoBpm = auto.bpm;
   const bpm = Math.round((o.bpm ?? autoBpm) * o.tempoFactor * 2) / 2;
-  const track = bpm === autoBpm ? auto.track : trackOnsets(clusters, bpm, unit, o.meter, endTime);
-  const qs = quantize(ns, clusters, track, beatUnits(o.meter, unit));
+  const track = bpm === autoBpm && phase === 0 ? auto.track : trackOnsets(clusters, bpm, unit, o.meter, endTime, phase);
+  const qs = quantize(ns, clusters, track, beatUnits(o.meter, unit), Math.max(1, Math.round(120 / unit)));
   const K = o.parts ?? partCount(qs, o.kind === 'strings' ? 4 : 0);
   let parts = assignParts(qs, K);
   if (o.parts === null) parts = parts.filter((p) => p.length > 0);
@@ -596,9 +619,8 @@ export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResu
   const labels = partLabels(parts, o.kind);
   const key = o.key ?? detectKey(qs.map((q) => ({ midi: q.midi, len: q.end - q.at })));
 
-  const M = Math.round(measureTicks(o.meter) / unit);
   const step = beatUnits(o.meter, unit);
-  const downbeat = (((track.downbeat + o.downbeatShift * step) % M) + M) % M;
+  const downbeat = track.downbeat;
   const lines = parts.map((p) => partLine(p));
   const lastEnd = Math.max(1, ...lines.flatMap((l) => l.map((x) => x.at + x.len)));
   let total = Math.ceil((lastEnd + downbeat) / M) * M;
@@ -636,7 +658,7 @@ export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResu
     if (pos < total) span(pos, total - pos, null);
     return { ...labels[pi], events, notes: line.length };
   });
-  return { bpm, autoBpm, key, downbeat, parts: out, grid };
+  return { bpm, autoBpm, key, downbeat, unit, parts: out, grid };
 }
 
 /** Bir partinin dizisi: aynı anda başlayanlar akor; çakışan önceki nota kısaltılır, tek birimlik boşluk notaya katılır. */

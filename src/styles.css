@@ -165,6 +165,8 @@ html { touch-action: manipulation; }
 .playbar .chip.on::before { content: '✓ '; }
 .playbar .note { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted); }
 .err { color: var(--accent) !important; }
+.err .diag { display: block; margin-top: 4px; color: var(--muted, #777); font-size: 11px; word-break: break-word; }
+.surum { margin-top: 10px; text-align: right; font-size: 11px; }
 
 .part-note { margin: 0; padding: 8px 12px; border-radius: 8px; font-size: 14px; background: color-mix(in srgb, var(--play) 14%, transparent); }
 

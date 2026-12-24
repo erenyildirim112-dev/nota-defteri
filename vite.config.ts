@@ -1,10 +1,22 @@
+import { execSync } from 'node:child_process';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// Sürüm etiketi: derleme günü · kaynak kaydı (uygulamada "Sesten nota" penceresinin altında görünür).
+const kayit = (() => {
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
+})();
+const SURUM = `${new Date().toISOString().slice(0, 10)}${kayit ? ` · ${kayit}` : ''}`;
+
 // base './' : uygulama hangi alt adreste yayınlanırsa yayınlansın (/, /nota/, önizleme) çalışır.
 export default defineConfig({
   base: './',
+  define: { __SURUM__: JSON.stringify(SURUM) },
   plugins: [
     react(),
     VitePWA({

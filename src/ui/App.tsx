@@ -651,7 +651,7 @@ export function App() {
             await repo.current?.saveProject(p);
             await open(p);
             void refreshList();
-            setNotice(`Sesten nota hazır: ${note}. Tempo ya da ölçü başı yanlışsa aşağıdaki ayarlarla düzeltin.`);
+            setNotice(`Sesten nota hazır: ${note}. Ölçü ilk notanızla başlar; kaydırmak için ◀ Ölçü başı ▶ (her dokunuş bir on altılık). Tempo yanlışsa ½ / ×2.`);
           }}
         />
       )}

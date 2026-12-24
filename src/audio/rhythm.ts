@@ -48,12 +48,28 @@ export interface GridNote {
   midi: number;
 }
 
-/** Vuruş başına ızgara birimi (◀ ▶ düğmeleri bir vuruş kaydırır). */
+/** Ham notanın ızgara birimi (tick): en kısa nota 32'lik → 60, 16'lık → 120, 8'lik → 240. */
+export function gridUnit(minNote: 32 | 16 | 8 | undefined): number {
+  return minNote === 8 ? 240 : minNote === 16 ? 120 : 60;
+}
+
+/** "◀ Ölçü başı ▶" adımı (ızgara birimi): bir on altılık (en kısa nota 8'likse bir sekizlik). */
+export function shiftUnits(unit: number): number {
+  return Math.max(1, Math.round(120 / unit));
+}
+
+/** Ölçü başı kaydırmasından ilk notanın ölçü içi konumu (0 = ilk nota ölçü başında). */
+export function phaseOf(shift: number, unit: number, M: number): number {
+  return (((shift * shiftUnits(unit)) % M) + M) % M;
+}
+
+/** Vuruş başına ızgara birimi. */
 export function beatUnits(meter: Meter, unit: number): number {
   const beat = meter.unit >= 8 && meter.groups.length > 1 ? TICKS_PER_QUARTER / 2 : 1920 / meter.unit;
   return Math.max(1, Math.round(beat / unit));
 }
 
+const W32 = 1.6;
 /** Ölçü içi konumun zayıflığı: 0 = ölçü başı … 1 = en zayıf (ızgara birimi kadar ara konum). */
 export function weakness(meter: Meter, unit: number): number[] {
   const M = Math.round(measureTicks(meter) / unit);
@@ -61,12 +77,14 @@ export function weakness(meter: Meter, unit: number): number[] {
   const beat = Math.max(1, beatUnits(meter, unit));
   const groups = new Set(compound ? groupBoundaries(meter).map((t) => Math.round(t / unit) % M) : meter.count % 2 === 0 && meter.count >= 4 ? [M / 2] : []);
   const half = beat % 2 === 0 ? beat / 2 : 0;
+  // 32'lik ızgarada on altılık arası konumlar (yalnız 32'likle ulaşılan) daha da zayıf: seyrek kullanılır.
+  const six = unit < 120 ? Math.max(1, Math.round(120 / unit)) : 1;
   return Array.from({ length: M }, (_, r) => {
     if (r === 0) return 0;
     if (groups.has(r)) return 0.1;
     if (r % beat === 0) return 0.2;
     if (half && r % half === 0) return 0.55;
-    return 1;
+    return r % six === 0 ? 1 : W32;
   });
 }
 
@@ -85,8 +103,11 @@ export interface Tracked {
  * - tempo dalgalanmaları (rubato, hızlanma) adım adım izlenir, tek bir hata sonraki tüm notaları kaydırmaz;
  * - ölçü başı da aynı çözümle bulunur (ilk notanın ölçü içi konumu).
  */
-export function trackGrid(notes: RawNote[], bpm: number, unit: number, meter: Meter, restMin = 2): Tracked {
+export function trackGrid(notes: RawNote[], bpm: number, unit: number, meter: Meter, restMin?: number, phase?: number): Tracked {
   const n = notes.length;
+  // Bir sekizlikten kısa nefes araları es yazılmaz (nota sonraki notaya uzar); ızgaradan bağımsız.
+  const restUnits = restMin ?? Math.max(1, Math.round(240 / unit));
+  const coarse = Math.max(1, Math.round(120 / unit));
   if (!n) return { grid: [], downbeat: 0, cost: 0 };
   const M = Math.max(1, Math.round(measureTicks(meter) / unit));
   const weak = weakness(meter, unit);
@@ -99,7 +120,9 @@ export function trackGrid(notes: RawNote[], bpm: number, unit: number, meter: Me
   const S = M * U;
   const idx = (r: number, j: number) => r * U + j;
   let cost = new Float64Array(S).fill(Infinity);
-  for (let r = 0; r < M; r++) for (let j = 0; j < U; j++) cost[idx(r, j)] = 0.8 * weak[r] + 0.01 * (j - K) ** 2;
+  // `phase` verilirse ilk nota ölçü içinde o konumda başlar (0 = ölçü başı); yoksa çözüm kendisi seçer.
+  for (let r = 0; r < M; r++)
+    for (let j = 0; j < U; j++) cost[idx(r, j)] = phase === undefined ? 0.8 * weak[r] + 0.01 * (j - K) ** 2 : r === phase % M ? 0.01 * (j - K) ** 2 : Infinity;
   const backS = new Int32Array(n * S).fill(-1);
   const backD = new Int16Array(n * S);
   for (let k = 0; k + 1 < n; k++) {
@@ -159,9 +182,13 @@ export function trackGrid(notes: RawNote[], bpm: number, unit: number, meter: Me
   const grid: GridNote[] = notes.map((nt, k) => {
     const u = uOf(states[k] % U);
     const nextAt = k + 1 < n ? at[k + 1] : Infinity;
-    const end = at[k] + Math.max(1, Math.round((nt.off - nt.on) / u));
+    // Bitiş (esten önce): sesler biraz erken susar; 32'lik ızgarada bitiş on altılık çizgisine oturtulur
+    // (32'lik es seyrektir; nota başlangıçları 32'lik çözünürlükte kalır).
+    const exact = at[k] + (nt.off - nt.on) / u;
+    let end = at[k] + Math.max(1, Math.round((nt.off - nt.on) / u));
+    if (coarse > 1) end = Math.max(at[k] + 1, Math.round(exact / coarse) * coarse);
     let stop = Math.min(end, nextAt);
-    if (nextAt !== Infinity && nextAt - stop < restMin) stop = nextAt;
+    if (nextAt !== Infinity && nextAt - stop < restUnits) stop = nextAt;
     return { at: at[k], len: stop - at[k], midi: nt.midi };
   });
   return { grid, downbeat: Math.floor(states[0] / U), cost: bestC / n };
@@ -172,13 +199,14 @@ export function trackGrid(notes: RawNote[], bpm: number, unit: number, meter: Me
  * (uzun notalar güçlü zamanlarda) en iyi oturan seçilir. Böylece 3/4 valsin yarı tempoda yazılması gibi
  * "aynı aralıklar, yanlış ölçü" hataları önlenir.
  */
-export function chooseTempo(notes: RawNote[], unit: number, meter: Meter): { bpm: number; tracked: Tracked } {
-  const base = estimateTempo(notes, unit);
+export function chooseTempo(notes: RawNote[], unit: number, meter: Meter, phase?: number): { bpm: number; tracked: Tracked } {
+  // Tempo tahmini en kısa nota ayarından bağımsız: on altılık ızgarasıyla (32'lik ızgara ayırt ediciliği azaltır).
+  const base = estimateTempo(notes, Math.max(unit, 120));
   let best: { bpm: number; tracked: Tracked; score: number } | null = null;
   for (const f of [1, 2, 0.5]) {
     const bpm = Math.round(base * f * 2) / 2;
     if (bpm < 40 || bpm > 220) continue;
-    const tracked = trackGrid(notes, bpm, unit, meter);
+    const tracked = trackGrid(notes, bpm, unit, meter, undefined, phase);
     const score = tracked.cost + 0.35 * Math.log2(bpm / 100) ** 2 + (f === 1 ? 0 : 0.08);
     if (!best || score < best.score) best = { bpm, tracked, score };
   }

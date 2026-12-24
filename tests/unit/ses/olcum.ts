@@ -83,9 +83,18 @@ export function measureGrid(m: Melody, truth: { at: number; len: number; midi: n
   };
 }
 
+/** Izgarayı on altılık birimine çevirir (en kısa nota 32'likse yarım birimler çıkar: on altılık gerçekle tutmaz). */
+export function toSixteenths(grid: GridNote[], unit: number): GridNote[] {
+  const f = unit / 120;
+  return grid.map((g) => ({ ...g, at: g.at * f, len: g.len * f }));
+}
+
 export function measure(m: Melody, v: Voice, seed: number): Score {
   const { samples, truth } = synthesize(m, v, seed);
   const raw = analyze(samples);
-  const { grid, info } = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter });
-  return measureGrid(m, truth, grid, info);
+  const minNote = (Number(process.env.EN_KISA) || DEFAULT_AUDIO_SETTINGS.minNote) as 32 | 16 | 8;
+  // Öncüllü ezgide ölçü başı kullanıcı kaydırmasıyla bulunur (otomatik: ilk nota ölçü başında).
+  const pick16 = Math.round((m.pickup ?? 0) * 4);
+  const { grid, unit, info } = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter, minNote, downbeatShift: pick16 });
+  return measureGrid(m, truth, toSixteenths(grid, unit), { bpm: info.bpm, downbeat: (info.downbeat * unit) / 120 });
 }

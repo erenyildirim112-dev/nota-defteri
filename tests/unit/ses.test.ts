@@ -3,12 +3,15 @@ import { analyze, buildScore, DEFAULT_AUDIO_SETTINGS, transcribe } from '../../s
 import { detectKey, spellMidi } from '../../src/audio/key';
 import { barIsFull } from '../../src/model/factory';
 import { HUMAN, MELODIES, synthesize, type Melody, type Voice } from './ses/synth';
+import { toSixteenths } from './ses/olcum';
 
 function score(m: Melody, v: Voice, seed: number) {
   const { samples, truth } = synthesize(m, v, seed);
   const raw = analyze(samples);
-  const { grid, info } = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter });
-  // Izgara birimi on altılık: dörtlük = 4 birim.
+  const built = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter });
+  const info = built.info;
+  // Karşılaştırma on altılık biriminde: dörtlük = 4 birim.
+  const grid = toSixteenths(built.grid, built.unit);
   const g0 = grid[0]?.at ?? 0;
   const t0 = truth[0].at;
   const found = new Map(grid.map((g) => [g.at - g0, g]));
@@ -57,13 +60,53 @@ describe('sesten nota: ayrıntılar', () => {
     expect(r.rhythm).toBeGreaterThanOrEqual(0.9);
   });
 
-  it('ölçü başı: öncüllü ezgide ilk nota 4. vuruşa yazılır', () => {
-    const m = MELODIES[1]; // öncül 3 dörtlük boş, ilk nota 4. vuruşta
+  it('ölçü ilk notayla başlar; ◀ ▶ ölçü başını on altılık adımlarla kaydırır (tempo değişmez)', () => {
+    const m = MELODIES[1]; // gerçekte öncüllü: ilk nota 4. vuruşta
     const { samples } = synthesize(m, HUMAN, 1);
     const raw = analyze(samples);
-    const { info, events } = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter });
-    expect(info.downbeat).toBe(12);
-    expect(events[0].kind).toBe('rest');
+    const plain = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter });
+    expect(plain.info.downbeat).toBe(0);
+    expect(plain.events[0].kind).toBe('note');
+    // Bir dörtlük geri (4 × on altılık): ilk nota 4. vuruşa
+    const back = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter, downbeatShift: -4 });
+    expect((back.info.downbeat * back.unit) / 480).toBe(3);
+    expect(back.events[0].kind).toBe('rest');
+    expect(back.info.bpm).toBe(plain.info.bpm);
+    // Bir on altılık ileri: ilk nota ölçü başından bir on altılık sonra
+    const one = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter, downbeatShift: 1 });
+    expect(one.info.downbeat * one.unit).toBe(120);
+    // En kısa nota 32'lik (varsayılan)
+    expect(DEFAULT_AUDIO_SETTINGS.minNote).toBe(32);
+    expect(plain.unit).toBe(60);
+  });
+
+  it("en kısa nota 32'lik: noktalı on altılık + 32'lik ve 32'lik koşular yazılır; 16'lık ayarında yazılmaz", () => {
+    const m: Melody = {
+      name: 'otuz ikilik',
+      bpm: 66,
+      meter: { count: 4, unit: 4, groups: [1, 1, 1, 1] },
+      notes: [
+        [60, 0.375], [62, 0.125], [64, 0.5], [65, 1], [67, 2],
+        [67, 0.375], [65, 0.125], [64, 0.375], [62, 0.125], [60, 1], [62, 2],
+        [64, 0.25], [65, 0.125], [67, 0.125], [69, 0.5], [67, 1], [65, 2],
+        [64, 1], [62, 1], [60, 2],
+      ],
+    };
+    const { samples, truth } = synthesize(m, HUMAN, 2);
+    const raw = analyze(samples);
+    const b = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter, bpm: 66 });
+    // Konum ve süre birebir (dörtlük cinsinden)
+    const f = b.unit / 480;
+    const found = new Map(b.grid.map((g) => [(g.at - b.grid[0].at) * f, g]));
+    const ok = truth.filter((t) => {
+      const g = found.get(t.at - truth[0].at);
+      return g && g.midi === t.midi && g.len * f === t.len;
+    }).length;
+    expect(ok / truth.length).toBeGreaterThanOrEqual(0.9);
+    const bases = (evs: typeof b.events) => evs.flatMap((e) => (e.kind === 'note' ? [e.dur.base] : []));
+    expect(bases(b.events).filter((x) => x === 32).length).toBeGreaterThanOrEqual(4);
+    const b16 = buildScore(raw, { ...DEFAULT_AUDIO_SETTINGS, meter: m.meter, bpm: 66, minNote: 16 });
+    expect(bases(b16.events)).not.toContain(32);
   });
 
   it('ton tespiti ve tona göre yazım (La minörde Sol♯, Fa majörde Si♭)', () => {

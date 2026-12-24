@@ -82,8 +82,8 @@ tests/e2e/      Playwright
 
 ### 6. adım — Sesten nota
 - Üst çubukta **🎤**: mikrofondan kayıt ya da ses/video dosyası (m4a, mp3, wav, mov, mp4), en fazla 5 dakika.
-- Seçenekler: tempo (otomatik ya da elle), usul, en kısa nota (on altılık/sekizlik), yazım oktavı (otomatik / duyulduğu gibi / +1 oktav erkek vokal / −1).
-- Sonuç "Sesten Nota" klasörüne yeni eser olarak kaydedilir. Eserin üstündeki şeritle **Tempo ½ / ×2**, **◀ Ölçü başı ▶**, en kısa nota, oktav ve ton değiştirilebilir. Bu yeniden ayar kaydı tekrar çözümlemeden aynı eseri günceller ve geri alınabilir.
+- Seçenekler: tempo (otomatik ya da elle), usul, en kısa nota (otuz ikilik — varsayılan / on altılık / sekizlik), yazım oktavı (otomatik / duyulduğu gibi / +1 oktav erkek vokal / −1).
+- Sonuç "Sesten Nota" klasörüne yeni eser olarak kaydedilir. Eserin üstündeki şeritle **Tempo ½ / ×2**, **◀ Ölçü başı ▶** (her dokunuş bir on altılık), en kısa nota, oktav ve ton değiştirilebilir. Bu yeniden ayar kaydı tekrar çözümlemeden aynı eseri günceller ve geri alınabilir.
 - **Teknoloji değişikliği:** tarifteki Basic Pitch (TF.js) yerine kendi perde izleyicimiz kullanıldı (önce YIN; sonra baskın ezgi izleyiciyle değişti, aşağıya bakın). Gerekçe: tek sesli şarkıda kesintisiz perde eğrisi akort kayması takibi için gerekli. Ayrıca ~3 MB model indirmesi gerekmiyor, telefonda hızlı çalışıyor ve testler kesin sonuç veriyor. Çok sesli kayıtlar için Basic Pitch ileride eklenebilir.
 - İşlem hattı (`src/audio/`), ayrı iş parçacığında çalışır:
   - YIN ile 10 ms'de bir perde; oktav sıçramaları düzeltilir.
@@ -92,7 +92,7 @@ tests/e2e/      Playwright
   - **Vibrato/kayarak giriş**: 90 ms altı, bitişik, ±2 yarım ton içindeki parçacıklar sonraki notaya katılır.
   - **Tempo**: süreleri en basit değerlere oturtan tempo; noktalı ve garip değerler cezalı.
   - **İcracıyı izleyen ızgara**: son 12 notaya doğrusal uydurma.
-  - **Ölçü başı**: uzun notaları güçlü vuruşlara oturtan kaydırma.
+  - **Ölçü başı**: ölçü ilk notayla başlar; kaydırma kullanıcının elindedir (◀ ▶, on altılık adımlarla; bkz. aşağıda "Ölçü başı ve 32'lik").
   - **Ton**: Krumhansl profilleri; tona göre diyez/bemol yazımı (minörde yeden diyezli).
   - Son nota ölçü sonuna uzatılır; ölçüyü aşan notalar bağla bölünür.
 - **Test kümesi** (`tests/unit/ses/synth.ts`): sentetik erkek sesi. Vibrato ±0,6 yarım ton, kayarak giriş, +35 sent akort ve +55 sent kayma, nefes araları, ±25 ms ritim oynaması, %4 tempo kayması, gürültü; 4 ezgi × 3 tohum.
@@ -288,3 +288,34 @@ tests/e2e/      Playwright
   - izin reddi: Türkçe ileti ekranda;
   - mikrofon erişimi olmayan tarayıcı;
   - doğrudan örnek alınamayınca MediaRecorder yedeği.
+
+### Ölçü başı ilk notayla, en kısa nota 32'lik, mikrofon (2. düzeltme)
+- **Ölçü ilk notayla başlar:** sesten notada (tek ezgi ve partisyon) kaydın ilk notası 1. ölçünün başına yazılır; öncül tahmin edilmez.
+  - Ölçü başını kaydırmak için ayar şeridindeki **◀ Ölçü başı ▶** kullanılır; her dokunuş **bir on altılık** kaydırır (8'lik ızgarada bir sekizlik).
+  - Kaydırma yalnız ölçü çizgilerini taşır: ritim çözümü, ilk nota istenen konumdayken yeniden yapılır. Otomatik tempo kaydırmadan bağımsızdır (ilk nota ölçü başındayken seçilir).
+- **En kısa nota 32'lik (varsayılan):** ızgara 60 tick. Ayardan 16'lık ya da 8'lik seçilebilir. Telefonda kayıtlı eski "16'lık" seçimi bir kez sıfırlanır (ayar sürümü 2).
+  - 32'liklerin gereksiz yere (ör. biraz erken susan notalarda) çıkmaması için:
+    - 32'lik ara konumlar ritim çözümünde daha zayıf sayılır;
+    - esten önceki nota bitişi on altılık çizgisine oturtulur;
+    - bir sekizlikten kısa nefes araları es yazılmaz (ızgaradan bağımsız);
+    - tempo tahmini on altılık ızgarasıyla yapılır.
+  - Partisyonda ritme bağlanmayan girişler ve bitişler on altılık çizgisine yuvarlanır; ancak 32'lik ara noktaya çok yakınsa orada kalır (yankı ve yay gecikmesi notayı bir 32'lik geç düşürmesin).
+  - Süsleme sayılıp sonraki notaya katılan parçacık sınırı 100 ms'den 95 ms'ye indi: orta tempoda 32'likler kaybolmasın.
+  - Ölçüm, 16'lık ızgarayla karşılaştırmalı (zor koşullar, 9 koşul × 16 kayıt):
+
+    | | 16'lık | 32'lik |
+    |---|---|---|
+    | Genel nota / süre / konum | %99 / %96 / %99 | %99 / %95 / %99 |
+    | "Hepsi birden" süre / konum | %90 / %96 | %89 / %93 |
+    | Yaylı dörtlüsü isabet / kesinlik / parti | %82,0 / %87,6 / %94,5 | %81,2 / %88,0 / %94,4 |
+
+  - Yeni birim testi: noktalı on altılık + 32'lik ve 32'lik koşulu ezgi (♩=66). Notaların ≥ %90'ı konum ve süresiyle birebir yazılır; 16'lık ayarında 32'lik çıkmaz. Ayrıca ölçü başı kaydırma testleri (ezgi ve partisyon).
+- **Mikrofon (iPhone), 2. düzeltme:**
+  - **Sessiz ses yolu:** mikrofon açılınca iOS ses oturumunu değiştirir; önceden kurulan ses bağlamı kesintiye uğrayabilir ya da sıfır örnek verebilir. Önceden bu durumda boş kayıt çözümleniyor, nota çıkmıyordu.
+    - Artık sayısal sessizlik (gerçek mikrofonun gürültü tabanının çok altı) algılanır ve ses bağlamı en çok iki kez yeniden kurulur (mikrofon açıkken dokunuş gerekmez).
+    - Düzelmezse 4. saniyede kayıt ekranında uyarı ve teknik durum çıkar: bağlam durumu, örnek sayısı, MediaRecorder, mikrofon izi.
+    - Bitirince örnekler sessizse MediaRecorder dosyası çözümlenir.
+  - `resume()` iPhone'da askıda kalırsa kayıt kilitlenmez (800 ms sınırı).
+  - **Yeni sürüme geçiş:** ana ekrandaki uygulama iPhone'da bellekte açık kalır; yeni sürüm ancak ikinci açılışta geliyordu. Artık yeni hizmet çalışanı denetimi alınca uygulama yenilenir: açılıştan sonraki 15 saniye içinde hemen, sonra uygulamaya geri dönülünce. Değişiklikler gizlenirken kaydedilir; kayıt ya da çözümleme sürerken yenilenmez.
+  - **Sürüm etiketi:** 🎤 penceresinin altında "Sürüm 2026-12-24 · abc1234" gibi derleme günü ve kaynak kaydı yazar; sorun bildirirken hangi sürümün çalıştığı görülür.
+  - Uçtan uca test: ses yolu sıfır örnek verir. Bağlam iki kez yeniden kurulur, uyarı ve teknik durum görünür, MediaRecorder dosyasından yine nota yazılır.

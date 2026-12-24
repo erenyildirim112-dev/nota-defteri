@@ -74,7 +74,10 @@ test('ses dosyasından nota: Sesten Nota klasörüne yeni eser; tempo ×2 ve öl
   await expect.poll(() => measures.count()).toBeGreaterThan(before);
   await page.getByRole('button', { name: 'Geri al', exact: true }).click();
   await expect.poll(tempo).toBe(t1);
-  await page.getByRole('button', { name: 'Ölçü başı bir vuruş ileri' }).click();
+  // Ölçü ilk notayla başlar (baş es yok); ▶ ölçü başını bir on altılık kaydırır: başta on altılık es.
+  await expect(measures.first().locator('g.rest')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ölçü başı bir on altılık ileri' }).click();
+  await expect(measures.first().locator('g.rest').first()).toBeVisible();
   await expect(page.getByTestId('score').locator('svg g.rest').first()).toBeVisible();
 
   // Sesten Nota klasöründe.
@@ -186,6 +189,34 @@ test('doğrudan örnek alınamazsa MediaRecorder kaydıyla yine nota yazılır',
   await dlg.getByRole('button', { name: '● Kaydı başlat' }).click();
   await expect(dlg.locator('.rec-time')).toContainText('0:0', { timeout: 10_000 });
   await page.waitForTimeout(5000);
+  await dlg.getByRole('button', { name: /Bitir/ }).click();
+  await expect(page.locator('.notice')).toContainText('Sesten nota hazır', { timeout: 30_000 });
+  expect(await page.getByTestId('score').locator('svg g.note').count()).toBeGreaterThanOrEqual(3);
+});
+
+test('ses yolu sessiz kalırsa (iPhone: kesintiye uğrayan ses bağlamı) uyarı çıkar, kayıt MediaRecorder dosyasından yine yazılır', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Mikrofon kaynağı yerine girişi olmayan bir düğüm: örnekler hep sıfır (sayısal sessizlik).
+    (window as unknown as { __yeniden: number }).__yeniden = 0;
+    AudioContext.prototype.createMediaStreamSource = function (this: AudioContext) {
+      (window as unknown as { __yeniden: number }).__yeniden++;
+      return this.createGain() as unknown as MediaStreamAudioSourceNode;
+    };
+  });
+  await ready(page);
+  await expect(page.getByRole('button', { name: 'Sesten nota' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sesten nota' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
+  await expect(dlg.locator('.surum')).toContainText('Sürüm 20');
+  await dlg.getByRole('button', { name: '● Kaydı başlat' }).click();
+  await expect(dlg.locator('.rec-time')).toContainText('0:0', { timeout: 10_000 });
+  // Bağlam iki kez yeniden kurulur, sonra uyarı (teknik durumla) görünür.
+  const alert = dlg.getByRole('alert');
+  await expect(alert).toContainText('Mikrofondan ses gelmiyor', { timeout: 8000 });
+  await expect(alert).toContainText('Teknik durum: bağlam running');
+  await expect(alert).toContainText('yeniden 2');
+  expect(await page.evaluate(() => (window as unknown as { __yeniden: number }).__yeniden)).toBe(3);
+  await page.waitForTimeout(2000);
   await dlg.getByRole('button', { name: /Bitir/ }).click();
   await expect(page.locator('.notice')).toContainText('Sesten nota hazır', { timeout: 30_000 });
   expect(await page.getByTestId('score').locator('svg g.note').count()).toBeGreaterThanOrEqual(3);

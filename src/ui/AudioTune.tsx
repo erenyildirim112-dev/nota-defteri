@@ -27,10 +27,10 @@ export function AudioTune({ project, onChange, onDismiss }: Props) {
           ×2
         </button>
         <span className="tune-label">Ölçü başı</span>
-        <button type="button" onClick={() => set({ downbeatShift: s.downbeatShift - 1 })} aria-label="Ölçü başı bir vuruş geri">
+        <button type="button" onClick={() => set({ downbeatShift: s.downbeatShift - 1 })} aria-label="Ölçü başı bir on altılık geri">
           ◀
         </button>
-        <button type="button" onClick={() => set({ downbeatShift: s.downbeatShift + 1 })} aria-label="Ölçü başı bir vuruş ileri">
+        <button type="button" onClick={() => set({ downbeatShift: s.downbeatShift + 1 })} aria-label="Ölçü başı bir on altılık ileri">
           ▶
         </button>
       </div>
@@ -60,7 +60,8 @@ export function AudioTune({ project, onChange, onDismiss }: Props) {
           <option value="trafik">Trafikli (röpriz, dolap, D.C./D.S.)</option>
           <option value="acik">{TRAFIK_LABEL.acik}</option>
         </select>
-        <select aria-label="En kısa nota" value={s.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 8 | 16 })}>
+        <select aria-label="En kısa nota" value={s.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 32 | 16 | 8 })}>
+          <option value={32}>En kısa: 32'lik</option>
           <option value={16}>En kısa: 16'lık</option>
           <option value={8}>En kısa: 8'lik</option>
         </select>

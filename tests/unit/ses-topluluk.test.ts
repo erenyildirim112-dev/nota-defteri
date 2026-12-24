@@ -36,8 +36,10 @@ beforeAll(async () => {
       for (const reverb of [0, 1.2]) {
         const { samples, truth } = synthStrings(e, { reverb }, seed);
         const poly = decodeNotes(await runModel(tf, model, samples));
-        const res = buildEnsemble(poly, { ...DEFAULT_AUDIO_SETTINGS, meter: e.meter, parts: null, kind: 'strings' });
-        cases.push({ name: `${e.name} t${seed} y${reverb}`, poly, score: scoreEnsemble(e, truth, res, 120), bpm: res.bpm, want: e.bpm });
+        // Ölçü ilk girişle başlar; öncül, kullanıcının "◀ Ölçü başı" kaydırmasıyla (on altılık) yazılır.
+        const downbeatShift = -Math.round((e.pickup ?? 0) * 4);
+        const res = buildEnsemble(poly, { ...DEFAULT_AUDIO_SETTINGS, meter: e.meter, parts: null, kind: 'strings', downbeatShift, minNote: (Number(process.env.EN_KISA) || DEFAULT_AUDIO_SETTINGS.minNote) as 32 | 16 | 8 });
+        cases.push({ name: `${e.name} t${seed} y${reverb}`, poly, score: scoreEnsemble(e, truth, res, res.unit), bpm: res.bpm, want: e.bpm });
         if (!quartetPoly.length) quartetPoly = poly;
       }
 }, 300_000);
@@ -52,9 +54,22 @@ describe('yaylı dörtlüsü → partisyon', () => {
     }
   });
 
+  it('ölçü ilk girişle başlar; ◀ ▶ ölçü başını on altılık adımlarla kaydırır', () => {
+    const base = { ...DEFAULT_AUDIO_SETTINGS, meter: ENSEMBLES[0].meter, parts: null, kind: 'strings' as const };
+    const a = buildEnsemble(quartetPoly, base);
+    expect(a.downbeat).toBe(0);
+    const b = buildEnsemble(quartetPoly, { ...base, downbeatShift: 3 });
+    expect(b.downbeat * b.unit).toBe(360);
+    expect(b.bpm).toBe(a.bpm);
+    const c = buildEnsemble(quartetPoly, { ...base, downbeatShift: -1 });
+    expect(c.downbeat * c.unit).toBe(1920 - 120);
+  });
+
   it('dört parti, doğru adlar; notaların çoğu doğru yerde ve doğru partide', () => {
     const avg = (f: (s: EnsembleScore) => number) => cases.reduce((a, c) => a + f(c.score), 0) / cases.length;
     for (const c of cases) expect(c.score.parts, c.name).toBe(4);
+    console.log(cases.map((c) => `${c.name}: isabet ${(c.score.recall * 100).toFixed(0)} kesinlik ${(c.score.precision * 100).toFixed(0)}${process.env.AYRINTI ? `\n   ${c.score.detail}` : ""}`).join("\n"));
+    console.log(`ORTALAMA isabet ${(avg((s) => s.recall) * 100).toFixed(1)} kesinlik ${(avg((s) => s.precision) * 100).toFixed(1)} parti ${(avg((s) => s.partAcc) * 100).toFixed(1)}`);
     expect(avg((s) => s.recall)).toBeGreaterThan(0.79);
     expect(avg((s) => s.precision)).toBeGreaterThan(0.85);
     expect(avg((s) => s.partAcc)).toBeGreaterThan(0.92);

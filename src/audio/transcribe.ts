@@ -7,7 +7,7 @@ import { detectKey, spellMidi } from './key';
 import { framesToNotes, type RawNote } from './notes';
 import { ANALYSIS_RATE } from './pitch';
 import { trackMelody } from './melody';
-import { beatUnits, chooseTempo, trackGrid, type GridNote } from './rhythm';
+import { chooseTempo, gridUnit, phaseOf, trackGrid, type GridNote } from './rhythm';
 import { buildEnsemble, cleanPoly, polyphony } from './ensemble';
 import type { PolyNote } from './poly';
 import { applyRoadmap, type RoadmapInfo } from './roadmap';
@@ -31,12 +31,15 @@ export interface AudioSettings {
   /** null = otomatik */
   bpm: number | null;
   meter: Meter;
-  /** En kısa nota: 16 (on altılık) ya da 8 (sekizlik). */
-  minNote: 16 | 8;
+  /** En kısa nota: 32 (otuz ikilik), 16 (on altılık) ya da 8 (sekizlik). */
+  minNote: 32 | 16 | 8;
   octave: OctaveMode;
   /** Kullanıcının "Tempo ½ / ×2" seçimi (otomatik tempoya çarpan). */
   tempoFactor: number;
-  /** Kullanıcının "◀ Ölçü başı ▶" kaydırması (vuruş). */
+  /**
+   * Kullanıcının "◀ Ölçü başı ▶" kaydırması (on altılık; en kısa nota 8'likse sekizlik). 0: ilk nota ölçü
+   * başında (kayıt ilk notayla başlar).
+   */
   downbeatShift: number;
   /** null = otomatik */
   key: KeySig | null;
@@ -51,7 +54,7 @@ export interface AudioSettings {
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   bpm: null,
   meter: { count: 4, unit: 4, groups: [1, 1, 1, 1] },
-  minNote: 16,
+  minNote: 32,
   octave: 'auto',
   tempoFactor: 1,
   downbeatShift: 0,
@@ -104,12 +107,16 @@ export function analyze(samples: Float32Array, sr = ANALYSIS_RATE, onProgress?: 
 }
 
 /** Ham notalardan nota yazımı (saf işlev: aynı girdi → aynı eser). */
-export function buildScore(raw: RawNote[], s: AudioSettings): { grid: GridNote[]; info: TranscribeInfo; events: MusicEvent[]; meter: Meter } {
-  const unit = s.minNote === 8 ? 240 : 120;
-  const auto = chooseTempo(raw, unit, s.meter);
+export function buildScore(raw: RawNote[], s: AudioSettings): { grid: GridNote[]; unit: number; info: TranscribeInfo; events: MusicEvent[]; meter: Meter } {
+  const unit = gridUnit(s.minNote);
+  const M = Math.round(measureTicks(s.meter) / unit);
+  // Ölçü ilk notayla başlar; kaydırma yalnız ölçü çizgilerini (on altılık adımlarla) kaydırır.
+  // Otomatik tempo ilk nota ölçü başındayken seçilir: kaydırma tempoyu değiştirmez.
+  const phase = phaseOf(s.downbeatShift, unit, M);
+  const auto = chooseTempo(raw, unit, s.meter, 0);
   const autoBpm = auto.bpm;
   const bpm = Math.round((s.bpm ?? autoBpm) * s.tempoFactor * 2) / 2;
-  const tracked = bpm === autoBpm ? auto.tracked : trackGrid(raw, bpm, unit, s.meter);
+  const tracked = bpm === autoBpm && phase === 0 ? auto.tracked : trackGrid(raw, bpm, unit, s.meter, undefined, phase);
   const grid = tracked.grid;
   const key = s.key ?? detectKey(grid);
   // Yazım oktavı
@@ -123,9 +130,7 @@ export function buildScore(raw: RawNote[], s: AudioSettings): { grid: GridNote[]
   else if (med < 57) clef = 'F';
   if (s.octave !== 'heard' && med + shift < 52) clef = 'F';
 
-  const M = measureTicks(s.meter) / unit;
-  const step = beatUnits(s.meter, unit);
-  const downbeat = (((tracked.downbeat + s.downbeatShift * step) % M) + M) % M;
+  const downbeat = tracked.downbeat;
 
   // Tek uzun dizi: baştaki boşluk (öncül) + notalar/esler; son nota ölçü sonuna uzatılır.
   const events: MusicEvent[] = [];
@@ -152,7 +157,7 @@ export function buildScore(raw: RawNote[], s: AudioSettings): { grid: GridNote[]
     pushSpan(at, len, g.midi);
     pos = at + len;
   });
-  return { grid, info: { bpm, autoBpm, key, downbeat, shift, clef, noteCount: grid.length, mode: 'melody', parts: [], roadmap: null }, events, meter: s.meter };
+  return { grid, unit, info: { bpm, autoBpm, key, downbeat, shift, clef, noteCount: grid.length, mode: 'melody', parts: [], roadmap: null }, events, meter: s.meter };
 }
 
 /** Sesten nota eserini oluşturur ya da (aynı id ile) yeniden ayarlar. */
