@@ -10,6 +10,7 @@ import { trackMelody } from './melody';
 import { beatUnits, chooseTempo, trackGrid, type GridNote } from './rhythm';
 import { buildEnsemble, cleanPoly, polyphony } from './ensemble';
 import type { PolyNote } from './poly';
+import { applyRoadmap, type RoadmapInfo } from './roadmap';
 
 export type OctaveMode = 'auto' | 'heard' | 'up' | 'down';
 
@@ -43,6 +44,8 @@ export interface AudioSettings {
   kind?: SourceKind;
   /** Parti sayısı; null/yok = otomatik */
   parts?: number | null;
+  /** Trafik: tekrarlar röpriz, dolap, D.C./D.S. ile yazılır. Yok = açık (eski kayıtlar da trafikli yazılır). */
+  trafik?: boolean;
 }
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -55,6 +58,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   key: null,
   kind: 'auto',
   parts: null,
+  trafik: true,
 };
 
 /** Projede saklanan kaynak: yeniden ayar, kaydı tekrar çözümlemeden yapılır. */
@@ -79,6 +83,8 @@ export interface TranscribeInfo {
   mode: 'melody' | 'ensemble';
   /** Partisyonda parti adları */
   parts: string[];
+  /** Trafik uygulandıysa: işaretler ve ölçü sayıları */
+  roadmap: RoadmapInfo | null;
 }
 
 /** Çok sesliliği bu ortalamayı aşan kayıt "topluluk" sayılır (tek ezgi ≈ 1, ikili ≈ 2). */
@@ -146,7 +152,7 @@ export function buildScore(raw: RawNote[], s: AudioSettings): { grid: GridNote[]
     pushSpan(at, len, g.midi);
     pos = at + len;
   });
-  return { grid, info: { bpm, autoBpm, key, downbeat, shift, clef, noteCount: grid.length, mode: 'melody', parts: [] }, events, meter: s.meter };
+  return { grid, info: { bpm, autoBpm, key, downbeat, shift, clef, noteCount: grid.length, mode: 'melody', parts: [], roadmap: null }, events, meter: s.meter };
 }
 
 /** Sesten nota eserini oluşturur ya da (aynı id ile) yeniden ayarlar. */
@@ -163,8 +169,13 @@ export function transcribe(source: AudioSource, base?: Project): { project: Proj
     audio: source,
   };
   p0.staves[0].voices[0].bars = [{ events: events.length ? events : [rest({ base: 1, dots: 0 })] }];
-  const laid = rebar(p0, meter);
-  return { project: { ...laid, updatedAt: Date.now() }, info };
+  const { project, info: roadmap } = withRoadmap(rebar(p0, meter), source.settings);
+  return { project: { ...project, updatedAt: Date.now() }, info: { ...info, roadmap } };
+}
+
+/** Ayar açıksa (varsayılan) trafiği uygular. */
+function withRoadmap(p: Project, s: AudioSettings): { project: Project; info: RoadmapInfo | null } {
+  return s.trafik === false ? { project: p, info: null } : applyRoadmap(p);
 }
 
 /** Bütün partiler: her parti ayrı porte (adı ve anahtarıyla), hepsi aynı ritim ızgarasında. */
@@ -195,7 +206,7 @@ function transcribeEnsemble(source: AudioSource, kind: 'strings' | 'ensemble', b
       voices: [{ id: newId('v'), bars: [{ events: pt.events.length ? pt.events : [rest({ base: 1, dots: 0 })] }] }],
     })),
   };
-  const laid = rebar(p0, s.meter);
+  const { project, info: roadmap } = withRoadmap(rebar(p0, s.meter), s);
   const info: TranscribeInfo = {
     bpm: r.bpm,
     autoBpm: r.autoBpm,
@@ -206,6 +217,7 @@ function transcribeEnsemble(source: AudioSource, kind: 'strings' | 'ensemble', b
     noteCount: r.grid.length,
     mode: 'ensemble',
     parts: r.parts.map((p) => p.name),
+    roadmap,
   };
-  return { project: { ...laid, updatedAt: Date.now() }, info };
+  return { project: { ...project, updatedAt: Date.now() }, info };
 }

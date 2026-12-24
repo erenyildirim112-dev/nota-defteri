@@ -255,8 +255,9 @@ function measureMarks(meta: MeasureMeta, project: Project): string {
   const out: string[] = [];
   if (meta.sign) out.push(`<repeatMark staff="1" tstamp="1" place="above" func="${meta.sign}"/>`);
   if (meta.jump) {
-    const t = project.meter.count;
-    out.push(`<dir staff="1" tstamp="${t}" place="above"><rend fontstyle="italic" fontweight="bold">${JUMP_TEXT[meta.jump]}</rend></dir>`);
+    // Ölçü sonuna (çizgiye), sağa yaslı: satır sonunda yazı kenardan taşmaz.
+    const t = project.meter.count + 1;
+    out.push(`<dir staff="1" tstamp="${t}" place="above"><rend halign="right" fontstyle="italic" fontweight="bold">${JUMP_TEXT[meta.jump]}</rend></dir>`);
   }
   return out.join('');
 }

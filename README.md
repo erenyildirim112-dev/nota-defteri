@@ -250,3 +250,22 @@ tests/e2e/      Playwright
 
     Ayrıca: eser dönüşümü (adlar, anahtarlar, eşit ölçü sayısı, parti sayısı ayarı), MusicXML/MEI çıktısı, piyano düzenine geçiş, tek ezgi kayıtlarının yine tek ezgi sayılması, örnekleme dönüştürücüsü.
   - Uçtan uca: 44,1 kHz yankılı dörtlü WAV yüklenir. Dört adlı porte, viyola Do anahtarı, tempo, parti sayısını 3'e indirme ve tek ezgiye dönme denetlenir.
+
+### Sesten nota — trafik: röpriz, dolap, D.C./D.S. (8. adımdan sonra)
+- **Tekrar eden bölümler kısaltılır.** Nota kayıttan yazıldıktan sonra tekrar eden bölümler aranır. Eser tek düze (her şey açık) yazılmaz; şu işaretlerle yazılır:
+  - röpriz (‖: … :‖); art arda röprizler :‖: ile birleşir;
+  - 1. ve 2. dolap (volta): sonu farklı tekrar;
+  - D.C. al Fine / D.C. al Coda: başa dönüş;
+  - D.S. (senyö 𝄋) al Fine / D.S. al Coda: girişten sonraki bir yere dönüş;
+  - Fine ve To Coda → 𝄌 Coda.
+- **Yöntem** (`src/audio/roadmap.ts`):
+  - **Benzerlik:** ölçüler notaların ölçü içi yeri ve perdesiyle karşılaştırılır (partisyonda bütün partiler birlikte). Bir iki notalık çeviri farkı tekrarı bozmaz. Bölümün ilk ve son ölçüsü güçlü benzemeli, ortalaması da yüksek olmalı. Yalnız eslerden oluşan ölçülerin tekrarı röpriz sayılmaz.
+  - **Uzak dönüşler** (D.C./D.S.) aday olarak çıkarılır (en az 4 ölçü). Kalan bölümde röpriz ve dolaplar dinamik programlamayla yerleştirilir. Amaç en az yazılı ölçüdür; her işaretin küçük bir "maliyeti" vardır, bu yüzden az kazanç için işaret konmaz. Kısa ara bölümlü dönüş (A B A C, B ≤ 4 ölçü) D.C. yerine daha sade olan dolaplı röprizle yazılır.
+  - **Doğrulama:** her aday uygulamanın kendi çalma sırasıyla (`measureOrder`) açılır. Açık yazımla ölçü ölçü aynı sırayı vermeyen aday kullanılmaz. Çal düğmesi ve MIDI kaydı kaydı olduğu gibi çalar.
+  - **Kural:** dönüşte röprizler yapılmaz ve son dolap çalınır (çalma kuralıyla aynı). Röpriz ölçüsündeki D.C./D.S. önce röpriz yapıldıktan sonra uygulanır.
+  - Tekrarın ikinci geçişi yazılmaz; ilk geçiş yazılır.
+- **Ayar:** 🎙 penceresinde ve ayar şeridinde "Tekrarlar" seçeneği var: "Trafikli yaz" (varsayılan) ya da "Tek düze yaz: tekrarlar açık". Seçim hatırlanır. Bildirimde kullanılan işaretler ve ölçü sayıları yazar, ör. "trafik: 1 röpriz · D.C. al Fine (24 ölçü yerine 12)".
+- **Görünüm:** D.C./D.S./Fine/To Coda yazısı ölçü çizgisine sağa yaslı yazılır; satır sonunda sayfa kenarından taşmaz.
+- **Testler:**
+  - Birim (12): röpriz, dolap, :‖:, D.S. al Fine, D.C. al Coda, kısa ara bölümde dolap tercihi, şarkı biçimi (röprizli kıta + nakarat + D.S.), bir notalık fark, tekrarsız eser, esli ölçüler, partisyon, elle konmuş işaretler. Her durumda çalınan sıra açık yazımla aynıdır. Sentezlenmiş ses kaydından: A A B ezgisi röprizle yazılır, "Tek düze" seçilince açık yazılır.
+  - Uçtan uca: röprizli ezgi kaydı yüklenir; bildirim "1 röpriz (12 ölçü yerine 8)" olur; ayar şeridinden "Tek düze"ye geçince 12 ölçü çizilir.

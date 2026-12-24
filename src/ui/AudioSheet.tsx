@@ -9,6 +9,12 @@ interface Props {
   onClose: () => void;
 }
 
+/** Tekrarların yazımı: trafikli (röpriz, dolap, D.C./D.S.) ya da tek düze (açık). */
+export const TRAFIK_LABEL = {
+  trafik: 'Trafikli yaz: röpriz, 1.–2. dolap, D.C./D.S., Fine, Coda',
+  acik: 'Tek düze yaz: tekrarlar açık',
+} as const;
+
 const SETTINGS_KEY = 'nota-defteri:sestenAyar';
 
 function readSettings(): AudioSettings {
@@ -43,7 +49,7 @@ export function AudioSheet({ onDone, onClose }: Props) {
     try {
       localStorage.setItem(
         SETTINGS_KEY,
-        JSON.stringify({ bpm: settings.bpm, meter: settings.meter, minNote: settings.minNote, octave: settings.octave, kind: settings.kind }),
+        JSON.stringify({ bpm: settings.bpm, meter: settings.meter, minNote: settings.minNote, octave: settings.octave, kind: settings.kind, trafik: settings.trafik }),
       );
     } catch {
       /* yalnız bu oturum */
@@ -90,6 +96,7 @@ export function AudioSheet({ onDone, onClose }: Props) {
       const parts =
         info.mode === 'ensemble' ? [`${info.parts.length} parti (${info.parts.join(', ')})`, `${info.noteCount} nota`, `♩=${info.bpm}`] : [`${info.noteCount} nota`, `♩=${info.bpm}`];
       if (info.shift) parts.push(info.shift > 0 ? 'bir oktav yukarı yazıldı' : 'bir oktav aşağı yazıldı');
+      if (info.roadmap) parts.push(`trafik: ${info.roadmap.summary} (${info.roadmap.played} ölçü yerine ${info.roadmap.written})`);
       if (res.polyError && settings.kind !== 'melody') parts.push(`bütün sesler çözümlenemedi (${res.polyError}); yalnız ezgi yazıldı`);
       if (truncated) parts.push(`ilk ${MAX_SECONDS / 60} dakika alındı`);
       onDone(project, parts.join(' · '));
@@ -143,7 +150,8 @@ export function AudioSheet({ onDone, onClose }: Props) {
           <>
             <p className="small muted">
               Tek ezgi (şarkı, ıslık, tek çalgı) ya da bir topluluğun (yaylı grubu, koro, oda müziği) bütün partileri notaya çevrilir: her parti
-              ayrı portede, kendi ses alanında. Şarkılarda telefonu ağzınızdan bir karış uzakta tutun. En fazla {MAX_SECONDS / 60} dakika.
+              ayrı portede, kendi ses alanında. Tekrar eden bölümler röpriz, 1.–2. dolap, D.C./D.S. (senyö), Fine ve Coda ile kısaltılır. Şarkılarda
+              telefonu ağzınızdan bir karış uzakta tutun. En fazla {MAX_SECONDS / 60} dakika.
             </p>
             <div className="audio-src">
               <button type="button" className="rec" onClick={() => void startRecording()}>
@@ -203,6 +211,13 @@ export function AudioSheet({ onDone, onClose }: Props) {
                 <select value={settings.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 8 | 16 })}>
                   <option value={16}>On altılık</option>
                   <option value={8}>Sekizlik</option>
+                </select>
+              </label>
+              <label className="wide">
+                Tekrarlar
+                <select aria-label="Tekrarlar" value={settings.trafik === false ? 'acik' : 'trafik'} onChange={(e) => set({ trafik: e.target.value === 'trafik' })}>
+                  <option value="trafik">{TRAFIK_LABEL.trafik}</option>
+                  <option value="acik">{TRAFIK_LABEL.acik}</option>
                 </select>
               </label>
               <label>

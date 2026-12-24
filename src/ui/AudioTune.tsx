@@ -1,7 +1,7 @@
 import { KIND_LABEL, resolveKind, type AudioSettings, type OctaveMode, type SourceKind } from '../audio/transcribe';
 import { KEY_OPTIONS, keyName } from '../model/pitch';
 import type { Project } from '../model/types';
-import { OCTAVE_LABEL } from './AudioSheet';
+import { OCTAVE_LABEL, TRAFIK_LABEL } from './AudioSheet';
 
 interface Props {
   project: Project;
@@ -56,6 +56,10 @@ export function AudioTune({ project, onChange, onDismiss }: Props) {
         </div>
       )}
       <div className="tune-row">
+        <select aria-label="Tekrarlar" value={s.trafik === false ? 'acik' : 'trafik'} onChange={(e) => set({ trafik: e.target.value === 'trafik' })}>
+          <option value="trafik">Trafikli (röpriz, dolap, D.C./D.S.)</option>
+          <option value="acik">{TRAFIK_LABEL.acik}</option>
+        </select>
         <select aria-label="En kısa nota" value={s.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 8 | 16 })}>
           <option value={16}>En kısa: 16'lık</option>
           <option value={8}>En kısa: 8'lik</option>

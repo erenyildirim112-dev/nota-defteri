@@ -29,6 +29,14 @@ const dir = mkdtempSync(join(tmpdir(), 'nota-ses-'));
 const wavPath = join(dir, 'Türkü denemesi.wav');
 writeFileSync(wavPath, wav(samples, 44_100));
 // Yaylı dörtlüsü (Keman I-II, Viyola, Viyolonsel), 44.1 kHz.
+// Röprizli ezgi: A A B (her bölüm 4 ölçü)
+const A: [number, number][] = [[60, 1], [62, 1], [64, 1], [65, 1], [67, 2], [65, 1], [64, 1], [62, 1], [64, 1], [62, 1], [60, 1], [59, 2], [55, 2]];
+const B: [number, number][] = [[64, 1], [65, 1], [67, 2], [69, 1], [67, 1], [65, 2], [64, 1], [62, 1], [60, 1], [59, 1], [60, 4]];
+const repeatPath = join(dir, 'Röprizli ezgi.wav');
+writeFileSync(
+  repeatPath,
+  wav(synthesize({ name: 'röprizli', bpm: 100, meter: { count: 4, unit: 4, groups: [1, 1, 1, 1] }, notes: [...A, ...A, ...B] }, HUMAN, 2, 44_100).samples, 44_100),
+);
 const quartetPath = join(dir, 'Dörtlü provası.wav');
 writeFileSync(quartetPath, wav(synthStrings(ENSEMBLES[1], { reverb: 1.2 }, 1, 44_100).samples, 44_100));
 
@@ -116,4 +124,24 @@ test('yaylı grubu kaydı: bütün partiler ayrı portelerde (adlar, viyola Do a
   // Tek ezgiye geç: tek porte
   await page.getByLabel('Kayıttaki müzik').selectOption('melody');
   await expect.poll(async () => (await staves.count()) / (await measures.count())).toBe(1);
+});
+
+test('tekrar eden bölüm röprizle yazılır (trafik); "Tek düze" seçilince açık yazılır', async ({ page }) => {
+  test.setTimeout(90_000);
+  await ready(page);
+  await page.getByRole('button', { name: 'Sesten nota' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
+  await expect(dlg.getByLabel('Tekrarlar')).toHaveValue('trafik');
+  await dlg.getByLabel('Kayıttaki müzik').selectOption('melody');
+  await dlg.getByTestId('audio-file').setInputFiles(repeatPath);
+  await expect(page.locator('.notice')).toContainText('trafik: 1 röpriz (12 ölçü yerine 8)', { timeout: 60_000 });
+  const measures = page.getByTestId('score').locator('svg g.measure:not([id^="pad-"])');
+  await expect(measures).toHaveCount(8);
+  // Tekrar çizgisi (:‖) çizilir
+  await expect(page.getByTestId('score').locator('svg g.barLine').first()).toBeAttached();
+  // Ayar şeridinden tek düzeye geç: bütün ölçüler açık
+  await page.locator('.tune').getByLabel('Tekrarlar').selectOption('acik');
+  await expect(measures).toHaveCount(12);
+  await page.locator('.tune').getByLabel('Tekrarlar').selectOption('trafik');
+  await expect(measures).toHaveCount(8);
 });
