@@ -3,7 +3,7 @@ import type { Meter } from '../model/types';
 import type { RawNote } from './notes';
 
 /** Izgara birimine göre süreler: "basit" sayılar ödülsüz, noktalılar az, garip olanlar çok cezalı. */
-function complexity(q: number, unitsPerBeat: number): number {
+export function complexity(q: number, unitsPerBeat: number): number {
   const beats = q / unitsPerBeat;
   if ([0.25, 0.5, 1, 2, 4].includes(beats)) return 0;
   if ([0.75, 1.5, 3].includes(beats)) return 0.35;
@@ -55,7 +55,7 @@ export function beatUnits(meter: Meter, unit: number): number {
 }
 
 /** Ölçü içi konumun zayıflığı: 0 = ölçü başı … 1 = en zayıf (ızgara birimi kadar ara konum). */
-function weakness(meter: Meter, unit: number): number[] {
+export function weakness(meter: Meter, unit: number): number[] {
   const M = Math.round(measureTicks(meter) / unit);
   const compound = meter.unit >= 8 && meter.groups.length > 1;
   const beat = Math.max(1, beatUnits(meter, unit));

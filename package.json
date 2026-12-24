@@ -13,6 +13,11 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
+    "@tensorflow/tfjs-backend-cpu": "^4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
+    "@tensorflow/tfjs-backend-webgl": "^4.22.0",
+    "@tensorflow/tfjs-converter": "^4.22.0",
+    "@tensorflow/tfjs-core": "^4.22.0",
     "dexie": "^4.4.7",
     "jspdf": "^4.2.1",
     "react": "^19.3.1",
