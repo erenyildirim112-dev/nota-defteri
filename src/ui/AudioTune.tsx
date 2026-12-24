@@ -60,6 +60,12 @@ export function AudioTune({ project, onChange, onDismiss }: Props) {
           <option value="trafik">Trafikli (röpriz, dolap, D.C./D.S.)</option>
           <option value="acik">{TRAFIK_LABEL.acik}</option>
         </select>
+        {!ensemble && (
+          <select aria-label="Perde yazımı" value={s.makam ? 'makam' : 'bati'} onChange={(e) => set({ makam: e.target.value === 'makam' })}>
+            <option value="bati">Batı perdeleri</option>
+            <option value="makam">Makam (koma işaretli)</option>
+          </select>
+        )}
         <select aria-label="En kısa nota" value={s.minNote} onChange={(e) => set({ minNote: Number(e.target.value) as 32 | 16 | 8 })}>
           <option value={32}>En kısa: 32'lik</option>
           <option value={16}>En kısa: 16'lık</option>

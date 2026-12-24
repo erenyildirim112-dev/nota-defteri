@@ -3,7 +3,7 @@ import { createProject, note, rest } from '../model/factory';
 import { newId } from '../model/id';
 import { rebar } from '../model/rebar';
 import type { Clef, KeySig, Meter, MusicEvent, Project } from '../model/types';
-import { detectKey, spellMidi } from './key';
+import { detectKey, spellMakam, spellMidi } from './key';
 import { framesToNotes, type RawNote } from './notes';
 import { ANALYSIS_RATE } from './pitch';
 import { trackMelody } from './melody';
@@ -49,6 +49,8 @@ export interface AudioSettings {
   parts?: number | null;
   /** Trafik: tekrarlar röpriz, dolap, D.C./D.S. ile yazılır. Yok = açık (eski kayıtlar da trafikli yazılır). */
   trafik?: boolean;
+  /** Makam: eşit düzenden komaca sapan perdeler AEU koma işaretleriyle yazılır. */
+  makam?: boolean;
 }
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -138,7 +140,7 @@ export function buildScore(raw: RawNote[], s: AudioSettings): { grid: GridNote[]
     const ticks = splitSpan(start * unit, len * unit);
     ticks.forEach((d, i) => {
       if (midi === null) events.push(rest(d));
-      else events.push(note(spellMidi(midi + shift, key), d, i < ticks.length - 1 ? { tieNext: true } : {}));
+      else events.push(note(s.makam ? spellMakam(midi + shift, key) : spellMidi(Math.round(midi + shift), key), d, i < ticks.length - 1 ? { tieNext: true } : {}));
     });
   };
   let pos = 0;
@@ -172,6 +174,7 @@ export function transcribe(source: AudioSource, base?: Project): { project: Proj
     key: info.key,
     tempo: Math.round(info.bpm),
     audio: source,
+    ...(source.settings.makam ? { system: 'aeu' as const } : base?.system ? { system: base.system } : {}),
   };
   p0.staves[0].voices[0].bars = [{ events: events.length ? events : [rest({ base: 1, dots: 0 })] }];
   const { project, info: roadmap } = withRoadmap(rebar(p0, meter), source.settings);

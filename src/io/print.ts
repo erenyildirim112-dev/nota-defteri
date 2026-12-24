@@ -7,8 +7,13 @@ import { projectToMei } from '../render/mei';
 const PAGE_W = 1654;
 const PAGE_H = 2339;
 
-export async function pageSvgs(p: Project, measuresPerLine: number): Promise<string[]> {
-  return engraver().renderPages({ mei: projectToMei(p, { measuresPerLine }), scale: 42 });
+export interface PrintOptions {
+  /** Parti baskısı: art arda boş ölçüler tek çok ölçülük es olur. */
+  multiRest?: boolean;
+}
+
+export async function pageSvgs(p: Project, measuresPerLine: number, opts: PrintOptions = {}): Promise<string[]> {
+  return engraver().renderPages({ mei: projectToMei(p, { measuresPerLine, multiRest: opts.multiRest }), scale: 42 });
 }
 
 export async function svgToPng(svg: string, width = PAGE_W, height = PAGE_H): Promise<Blob> {
@@ -36,17 +41,28 @@ export async function svgToPng(svg: string, width = PAGE_W, height = PAGE_H): Pr
   }
 }
 
-export async function toPngs(p: Project, perLine: number): Promise<Blob[]> {
-  const pages = await pageSvgs(p, perLine);
+export async function toPngs(p: Project, perLine: number, opts: PrintOptions = {}): Promise<Blob[]> {
+  const pages = await pageSvgs(p, perLine, opts);
   const out: Blob[] = [];
   for (const svg of pages) out.push(await svgToPng(svg));
   return out;
 }
 
-export async function toPdf(p: Project, perLine: number): Promise<Blob> {
-  const [{ jsPDF }, pngs] = await Promise.all([import('jspdf'), toPngs(p, perLine)]);
+export async function toPdf(p: Project, perLine: number, opts: PrintOptions = {}): Promise<Blob> {
+  return pngsToPdf(await toPngs(p, perLine, opts), p.title, p.composer);
+}
+
+/** Birden çok eseri tek PDF'te art arda basar (set listesi, partiler). */
+export async function toPdfMany(items: { project: Project; perLine: number; opts?: PrintOptions }[], title: string): Promise<Blob> {
+  const pngs: Blob[] = [];
+  for (const it of items) pngs.push(...(await toPngs(it.project, it.perLine, it.opts)));
+  return pngsToPdf(pngs, title, '');
+}
+
+async function pngsToPdf(pngs: Blob[], title: string, author: string): Promise<Blob> {
+  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
-  pdf.setProperties({ title: p.title, author: p.composer, creator: 'Nota Defteri' });
+  pdf.setProperties({ title, author, creator: 'Nota Defteri' });
   for (let i = 0; i < pngs.length; i++) {
     if (i > 0) pdf.addPage('a4', 'portrait');
     const data = new Uint8Array(await pngs[i].arrayBuffer());

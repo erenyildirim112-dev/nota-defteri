@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { toMidi } from '../io/midi';
 import { fromMusicXml, toMusicXml } from '../io/musicxml';
 import { toPdf, toPngs } from '../io/print';
+import { extractPart, layoutOf, staffNames } from '../model/staves';
+import { projectToLink } from '../io/link';
 import { fileName, shareOrDownload } from '../io/share';
 import type { Project } from '../model/types';
 
@@ -13,7 +15,7 @@ interface Props {
   onImport: (p: Project, warnings: string[]) => void;
 }
 
-type Busy = null | 'pdf' | 'png' | 'xml' | 'midi' | 'import';
+type Busy = null | 'pdf' | 'png' | 'xml' | 'midi' | 'import' | 'parts' | 'link';
 
 export function ExportPanel({ view, partName, perLine, onImport }: Props) {
   const [busy, setBusy] = useState<Busy>(null);
@@ -75,6 +77,59 @@ export function ExportPanel({ view, partName, perLine, onImport }: Props) {
           </button>
           <button type="button" disabled={!!busy} onClick={() => run('midi', async () => [new File([toMidi(view) as BlobPart], fileName(title, 'mid'), { type: 'audio/midi' })])}>
             MIDI
+          </button>
+          {layoutOf(view) === 'ensemble' && (
+            <button
+              type="button"
+              disabled={!!busy}
+              title="Her parti için ayrı PDF: boş ölçüler çok ölçülük es olarak toplanır"
+              onClick={() =>
+                run('parts', async () => {
+                  const names = staffNames(view);
+                  const out: File[] = [];
+                  for (let i = 0; i < view.staves.length; i++) {
+                    const part = extractPart(view, i);
+                    out.push(new File([await toPdf(part, perLine, { multiRest: true })], fileName(`${title} - ${names[i]}`, 'pdf'), { type: 'application/pdf' }));
+                  }
+                  return out;
+                })
+              }
+            >
+              {busy === 'parts' ? 'Partiler hazırlanıyor…' : `Partiler (${view.staves.length} PDF)`}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!!busy}
+            title="Uygulamayı kullanan birine: bağlantıya dokununca eser onun cihazında açılır"
+            onClick={async () => {
+              setBusy('link');
+              setMsg(null);
+              try {
+                const url = await projectToLink(view);
+                const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void> };
+                if (nav.share) {
+                  try {
+                    await nav.share({ title, url });
+                    setMsg({ text: 'Paylaşıldı.' });
+                    return;
+                  } catch (e) {
+                    if ((e as Error).name === 'AbortError') {
+                      setMsg({ text: 'Vazgeçildi.' });
+                      return;
+                    }
+                  }
+                }
+                await navigator.clipboard.writeText(url);
+                setMsg({ text: 'Bağlantı kopyalandı: WhatsApp ya da mesaja yapıştırın.' });
+              } catch (e) {
+                setMsg({ text: `Olmadı: ${(e as Error).message}`, err: true });
+              } finally {
+                setBusy(null);
+              }
+            }}
+          >
+            {busy === 'link' ? 'Hazırlanıyor…' : 'Bağlantı'}
           </button>
           <button type="button" disabled={!!busy} onClick={() => fileRef.current?.click()}>
             MusicXML aç…

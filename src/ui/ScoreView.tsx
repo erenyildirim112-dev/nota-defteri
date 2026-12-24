@@ -3,6 +3,9 @@ import { getEvent, type Pos } from '../model/edit';
 import type { Pitch, Project } from '../model/types';
 import { engraver } from '../render/engraverClient';
 import { headerUnits, projectToMeiLines } from '../render/mei';
+import { measureSummary } from '../model/describe';
+import type { Annotation } from '../model/types';
+import { AnnotationLayer, type Pen } from './Annotations';
 import { cursorGeometry, hitTest, staffBoxes, type CursorDraw, type Hit } from './geometry';
 
 function scaleFor(width: number): number {
@@ -22,9 +25,13 @@ interface Props {
   zoom?: number;
   /** Sayfa başlığı (eser adı, besteci, tempo) — sayfanın üstüne basılır. */
   header?: ReactNode;
+  /** Kalem açıkken dokunuşlar çizim olur. */
+  pen?: Pen | null;
+  onAnnotate?: (a: Annotation) => void;
+  onErase?: (index: number) => void;
 }
 
-export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, zoom = 1, header }: Props) {
+export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, zoom = 1, header, pen, onAnnotate, onErase }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -137,13 +144,22 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, 
               </button>
             </div>
           ) : state ? (
-            state.svgs.map((svg, i) => (
-              <div className="line" key={i}>
-                <div dangerouslySetInnerHTML={{ __html: svg }} />
-              </div>
-            ))
+            state.svgs.map((svg, i) => {
+              // Ekran okuyucu: satırın ölçüleri metin olarak (çizim kendisi okunmaz).
+              const first = state.firsts[i] ?? i * measuresPerLine;
+              const last = Math.min(state.project.measures.length, first + measuresPerLine);
+              const label = Array.from({ length: last - first }, (_, k) => measureSummary(state.project, first + k)).join(' ');
+              return (
+                <div className="line" key={i} role="img" aria-label={label}>
+                  <div dangerouslySetInnerHTML={{ __html: svg }} />
+                </div>
+              );
+            })
           ) : (
             <p className="score-msg">Nota motoru yükleniyor…</p>
+          )}
+          {state && state.project === project && (
+            <AnnotationLayer root={host} project={project} version={state} pen={pen} onAdd={onAnnotate} onErase={onErase} />
           )}
           {rangeBoxes.map((b, i) => (
             <span key={i} className="range-box" data-testid="range-box" aria-hidden="true" style={b} />

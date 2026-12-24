@@ -107,9 +107,11 @@ export function setMeterChange(p: Project, bar: number, meter: Meter | undefined
     measures: slice(p.measures),
     staves: p.staves.map((s) => ({ ...s, voices: s.voices.map((v) => ({ ...v, bars: v.bars.slice(start, end) })) })),
   };
-  // Bölge, içeriğinin (sondaki esler dahil) süresi kadar ölçü olur: boş ölçülerin süresi de korunur.
+  // Tüm eser değişiyorsa en az eski ölçü sayısı kadar ölçü kalır ("Ölçüle" ile aynı). Bölge eserin
+  // ortasındaysa süresi (sondaki boş ölçüler dahil) korunur; sonraki bölge yerinden kaymaz.
+  const whole = start === 0 && end === p.measures.length;
   const ticks = Math.max(0, ...sub.staves.flatMap((s) => s.voices.map((v) => v.bars.reduce((a, b) => a + barTicks(b), 0))));
-  const minCount = Math.max(1, Math.ceil(ticks / measureTicks(target)));
+  const minCount = whole ? Math.max(1, sub.measures.length) : Math.max(1, Math.ceil(ticks / measureTicks(target)));
   const r = rebar(sub, target, { minCount });
   const head = r.measures.map((m, i) => (i === 0 && start > 0 ? setField(m, 'meter', meter ? target : undefined) : m));
   const out: Project = {

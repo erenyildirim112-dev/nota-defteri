@@ -1,5 +1,5 @@
-import { keyAlter, KEY_OPTIONS, STEPS } from '../model/pitch';
-import type { KeySig, Pitch } from '../model/types';
+import { KOMA_SEMITONES, keyAlter, KEY_OPTIONS, STEPS } from '../model/pitch';
+import type { KeySig, Pitch, Step } from '../model/types';
 import type { GridNote } from './rhythm';
 
 // Krumhansl–Kessler ton profilleri.
@@ -66,4 +66,35 @@ export function spellMidi(m: number, key: KeySig): Pitch {
   }
   const octave = Math.floor((m - pick.alter - STEP_PC[pick.step]) / 12) - 1;
   return { step: pick.step, octave, alter: pick.alter as Pitch['alter'] };
+}
+
+const NATURALS: [Step, number][] = [
+  ['C', 0],
+  ['D', 2],
+  ['E', 4],
+  ['F', 5],
+  ['G', 7],
+  ['A', 9],
+  ['B', 11],
+];
+/** AEU değiştiricileri (koma): yok, koma, bakiye, küçük mücennep, büyük mücennep. */
+const AEU_STEPS = [0, 1, -1, 4, -4, 5, -5, 8, -8];
+
+/**
+ * Makam yazımı: perde (kesirli MIDI) eşit düzene ≈ 12 sentten yakınsa Batı yazımı; değilse en yakın
+ * "doğal nota + AEU koma işareti" (koma, bakiye, küçük/büyük mücennep). 1 koma ≈ 22,6 sent.
+ */
+export function spellMakam(m: number, key: KeySig): Pitch {
+  const r = Math.round(m);
+  if (Math.abs(m - r) < 0.12) return spellMidi(r, key);
+  let best: { step: Step; octave: number; aeu: number; err: number } | null = null;
+  const o0 = Math.floor(m / 12) - 1;
+  for (let octave = o0 - 1; octave <= o0 + 1; octave++)
+    for (const [step, pc] of NATURALS)
+      for (const aeu of AEU_STEPS) {
+        const err = Math.abs((octave + 1) * 12 + pc + aeu * KOMA_SEMITONES - m) + Math.abs(aeu) * 0.002;
+        if (!best || err < best.err) best = { step, octave, aeu, err };
+      }
+  const b = best!;
+  return { step: b.step, octave: b.octave, alter: 0, ...(b.aeu ? { aeu: b.aeu } : {}) };
 }

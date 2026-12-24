@@ -1,6 +1,8 @@
 /**
  * MusicXML 4.0 (partwise) yazma ve okuma. Finale, Sibelius, MuseScore ile alışveriş için.
- * Tek porte ya da piyano (iki porte), porte başına bir ses; akor sembolleri, sözler, bağlar, tupletler, tekrar ve bitiş çizgileri,
+ * Tek porte, piyano ya da partisyon (her porte ayrı parti); porte başına iki sese kadar (<backup>).
+ * Akor sembolleri, kıta kıta sözler, bağlar ve yaylar, tupletler, süsleme notaları, süslemeler, tremolo, glissando,
+ * çatal, nota üstü yazı, parmak numarası, prova harfi, eser içinde usul/ton/tempo değişimi, tekrar ve bitiş çizgileri,
  * volta, segno/coda ve yönlendirmeler, artikülasyon, dinamik, Türk müziği koma işaretleri (SMuFL adlarıyla).
  */
 import { beamGroups } from '../model/beams';

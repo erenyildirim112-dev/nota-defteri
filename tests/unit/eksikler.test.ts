@@ -230,3 +230,115 @@ describe('işaret komutları', () => {
     expect(invalidBars(r.project)).toEqual([]);
   });
 });
+
+import { detectPitch, readingOf } from '../../src/audio/tuner';
+import { pitchRange, suggestChords, suggestKeys } from '../../src/model/suggest';
+
+describe('akort, akor ve ton önerisi', () => {
+  const tone = (hz: number, sr = 44100, n = 2048, harm = false) =>
+    Float32Array.from({ length: n }, (_, i) => 0.4 * Math.sin((2 * Math.PI * hz * i) / sr) + (harm ? 0.3 * Math.sin((4 * Math.PI * hz * i) / sr) : 0));
+
+  it('YIN perdeyi bulur, sessizlikte null', () => {
+    for (const hz of [82.41, 196, 440, 987.77]) {
+      const d = detectPitch(tone(hz, 44100, 4096, true), 44100)!;
+      expect(Math.abs(1200 * Math.log2(d.hz / hz))).toBeLessThan(3);
+    }
+    expect(detectPitch(new Float32Array(2048), 44100)).toBeNull();
+  });
+
+  it('sent ve koma okuması; 442 diyapazonu', () => {
+    const r = readingOf(440 * 2 ** (10 / 1200));
+    expect([r.name, r.octave, r.cents]).toEqual(['La', 4, 10]);
+    expect(readingOf(442, 442).cents).toBe(0);
+    expect(readingOf(440, 442).cents).toBeLessThan(-7);
+    // Bir koma (≈22,6 sent) tiz.
+    const k = readingOf(440 * 2 ** (22.64 / 1200));
+    expect(k.komas).toBe(1);
+    expect(Math.abs(k.komaCents)).toBeLessThan(0.5);
+    expect(readingOf(466.16).name).toBe('Si♭');
+  });
+
+  it('akor önerisi ezgiye uyan akoru başa koyar', () => {
+    const p = createProject({ measures: 2 });
+    p.staves[0].voices[0].bars = [bar([['G4', '4'], ['B4', '4'], ['D5', '4'], ['F5', '4']]), bar([['C5', '2'], ['E5', '4'], ['G5', '4']])];
+    expect(suggestChords(p, 0)[0].symbol).toMatch(/^G7?$/);
+    expect(suggestChords(p, 1)[0].symbol).toBe('C');
+    const m = { ...p, key: { fifths: 0, mode: 'minor' as const } };
+    m.staves[0].voices[0].bars[1] = bar([['A4', '2'], ['C5', '4'], ['E5', '4']]);
+    expect(suggestChords(m, 1)[0].symbol).toBe('Am');
+  });
+
+  it('ses aralığına göre ton', () => {
+    const p = tune(); // Do4 … Do5
+    expect(pitchRange(p)).toEqual({ lo: 60, hi: 72 });
+    const best = suggestKeys(p, 48, 67)[0]; // tenor
+    expect(best.lo).toBeGreaterThanOrEqual(48);
+    expect(best.hi).toBeLessThanOrEqual(67);
+    expect(best.margin).toBeGreaterThanOrEqual(0);
+  });
+});
+
+import { spellMakam } from '../../src/audio/key';
+import { expectedNotes, Follower } from '../../src/audio/follow';
+
+describe('makam yazımı ve seni dinleyen nota', () => {
+  const C = { fifths: 0, mode: 'major' as const };
+  it('komaca sapan perde AEU işaretiyle yazılır', () => {
+    expect(spellMakam(64.05, C)).toEqual({ step: 'E', octave: 4, alter: 0 });
+    // Si koma bemol (Segâh): Si'den 1 koma pes.
+    expect(spellMakam(71 - 12 / 53, C)).toEqual({ step: 'B', octave: 4, alter: 0, aeu: -1 });
+    // Fa + 8 koma (büyük mücennep diyez)
+    expect(spellMakam(65 + (8 * 12) / 53, C)).toEqual({ step: 'F', octave: 4, alter: 0, aeu: 8 });
+  });
+
+  it('beklenen notaları sırayla izler; yanlış notada beklemede kalır, atlanan notayı geçer', () => {
+    const p = tune(); // Do Re Mi Fa | Sol La | Si | Do
+    const ex = expectedNotes(p);
+    expect(ex.map((x) => x.pcs[0])).toEqual([0, 2, 4, 5, 7, 9, 11, 0]);
+    const f = new Follower(ex);
+    const play = (m: number | null, frames = 4) => {
+      let hit = null;
+      for (let i = 0; i < frames; i++) hit = f.feed(m) ?? hit;
+      return hit;
+    };
+    expect(play(60)?.bar).toBe(0);
+    expect(play(74)?.id).toBe(ex[1].id); // oktav farkı önemsiz
+    expect(play(61)).toBeNull(); // yanlış nota
+    expect(f.pos).toBe(1);
+    expect(play(65)?.id).toBe(ex[3].id); // Mi atlandı
+    play(null, 3);
+    expect(play(67)?.bar).toBe(1);
+  });
+});
+
+import createVerovioModule from 'verovio/wasm';
+import { VerovioToolkit } from 'verovio/esm';
+import { engravePages } from '../../src/render/engraver';
+import { projectToMei } from '../../src/render/mei';
+import { measureIdsOf } from '../../src/ui/StageView';
+import { extractPart } from '../../src/model/staves';
+
+describe('sahne sayfaları ve parti', () => {
+  it('ekran oranında sayfalar; sayfadaki ölçüler bulunur', async () => {
+    const tk = new VerovioToolkit(await createVerovioModule());
+    const p = createProject({ measures: 160 });
+    const pages = engravePages(tk, { mei: projectToMei(p), scale: 56, screen: { width: 2100, height: 3800 } });
+    expect(pages.length).toBeGreaterThan(1);
+    const ids = pages.flatMap(measureIdsOf);
+    expect(ids).toEqual(p.measures.map((m) => m.id));
+  });
+
+  it('partisyondan parti çıkarılır', () => {
+    const p = createProject({ measures: 2 });
+    p.staves = [
+      { ...p.staves[0], name: 'Keman I' },
+      { ...p.staves[0], id: 's2', name: 'Viyola', clef: 'C' },
+    ];
+    const v = extractPart(p, 1);
+    expect(v.staves).toHaveLength(1);
+    expect(v.staves[0].clef).toBe('C');
+    expect(v.staves[0].name).toBeUndefined();
+    expect(v.title).toMatch(/Viyola$/);
+    expect(projectToMei(v, { multiRest: true })).toContain('multiRest');
+  });
+});

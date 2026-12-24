@@ -17,7 +17,12 @@ import {
   IconClose,
   IconContrast,
   IconFolder,
+  IconList,
   IconMic,
+  IconStage,
+  IconPen,
+  IconMore,
+  IconTuner,
   IconMinus,
   IconMoon,
   IconNew,
@@ -41,6 +46,15 @@ import { player } from '../play/player';
 import { PlayBar, readPlaySettings, savePlaySettings, type PlaySettings } from './PlayBar';
 import { ExportPanel } from './ExportPanel';
 import { ProjectsSheet } from './ProjectsSheet';
+import { SetlistSheet } from './SetlistSheet';
+import { StageView, type StageItem } from './StageView';
+import { TunerSheet } from './TunerSheet';
+import { AboutSheet } from './AboutSheet';
+import { CommandSheet } from './CommandSheet';
+import { PEN_COLOR, type Pen } from './Annotations';
+import { projectFromHash, LINK_PREFIX } from '../io/link';
+import { newId } from '../model/id';
+import { suggestChords, suggestKeys, VOICES } from '../model/suggest';
 import { AudioSheet } from './AudioSheet';
 import { AudioTune } from './AudioTune';
 import { transcribe } from '../audio/transcribe';
@@ -103,6 +117,15 @@ export function App() {
   const [photoSheet, setPhotoSheet] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [stage, setStage] = useState<StageItem[] | null>(null);
+  const [setlistOpen, setSetlistOpen] = useState(false);
+  const [tuner, setTuner] = useState(false);
+  const [about, setAbout] = useState(false);
+  const [command, setCommand] = useState(false);
+  const [pen, setPen] = useState<Pen | null>(null);
+  const [more, setMore] = useState(false);
+  const moreBtn = useRef<HTMLSpanElement>(null);
+  const [voice, setVoice] = useState('');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((m: string) => {
     setToast(m);
@@ -270,6 +293,20 @@ export function App() {
         if (!p) {
           p = sampleProject();
           await r.saveProject(p);
+        }
+        // Paylaşım bağlantısıyla gelindiyse eser yeni bir eser olarak açılır (alanın eserlerine dokunmaz).
+        if (location.hash.startsWith(LINK_PREFIX)) {
+          try {
+            const shared = await projectFromHash(location.hash, () => newId('p'), DEFAULT_FOLDER_ID);
+            if (shared) {
+              await r.saveProject(shared);
+              p = shared;
+              setNotice(`Paylaşılan eser açıldı: “${shared.title || 'Adsız eser'}”. Eserlerinize kaydedildi.`);
+            }
+          } catch (e) {
+            setNotice(`Paylaşılan eser açılamadı: ${(e as Error).message}`);
+          }
+          window.history.replaceState(null, '', location.pathname + location.search);
         }
         history.current = new History(p);
         setProject(p);
@@ -449,6 +486,60 @@ export function App() {
   const meterLabel = METER_OPTIONS.find((o) => o.id === meterId(project.meter))?.label ?? meterId(project.meter);
   const togglePanel = (x: 'eser' | 'paylas') => setPanel((cur) => (cur === x ? null : x));
 
+  // Sık kullanılmayan araçlar: geniş ekranda çubukta, telefonda ve tablette "Diğer" menüsünde.
+  const extraTools = [
+    {
+      icon: <span className="spark" aria-hidden="true">✦</span>,
+      label: 'Söyle',
+      aria: 'Söyle, yapsın: doğal dille düzenleme',
+      title: 'Ne değişsin, yazın: “9. ölçüye A prova harfi koy”',
+      hint: 'yazarak düzenle',
+      onClick: () => setCommand(true),
+      haspopup: true,
+    },
+    {
+      icon: <IconStage />,
+      label: 'Sahne',
+      aria: 'Sahne modu',
+      title: 'Tam ekran okuma: dokunarak ya da pedalla sayfa çevirin, ekran kararmaz',
+      hint: 'tam ekran, sayfa çevirme',
+      onClick: () => {
+        stopPlay();
+        setStage([{ project: view }]);
+      },
+    },
+    {
+      icon: <IconTuner />,
+      label: 'Akort',
+      aria: 'Akort aleti',
+      title: 'Mikrofonla akort: sent ya da koma, 440/442 Hz',
+      hint: 'sent ya da koma',
+      onClick: () => {
+        stopPlay();
+        setTuner(true);
+      },
+      haspopup: true,
+    },
+    {
+      icon: <IconPen />,
+      label: 'Kalem',
+      aria: 'Kalem: notanın üstüne işaret çiz',
+      title: 'Kalemle işaret (nefes, parmak, şefe bak…); baskıya girmez',
+      hint: 'notaya işaret çiz',
+      onClick: () => setPen((x) => (x ? null : 'red')),
+      expanded: !!pen,
+    },
+    {
+      icon: <IconList />,
+      label: 'Set',
+      aria: 'Set listeleri',
+      title: 'Konser / düğün akışı',
+      hint: 'konser akışı',
+      onClick: () => void (saver.current?.flush() ?? Promise.resolve()).then(() => setSetlistOpen(true)),
+      haspopup: true,
+    },
+  ];
+
   const eserPanel = (
     <section className="props" aria-label="Eser bilgileri">
       <label className="wide">
@@ -606,12 +697,45 @@ export function App() {
           ↑ {keyName(transposeKey(project.key, 1))} · ↓ {keyName(transposeKey(project.key, -1))}
         </small>
       </div>
+      <div className="voice-fit wide" role="group" aria-label="Şarkıcıya göre ton">
+        <span>Şarkıcıya göre ton</span>
+        <select aria-label="Ses türü" value={voice} onChange={(e) => setVoice(e.target.value)}>
+          <option value="">Ses türü seçin…</option>
+          {VOICES.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.name} ({pitchLabel(fromMidiLabel(v.lo))}–{pitchLabel(fromMidiLabel(v.hi))})
+            </option>
+          ))}
+        </select>
+        {voice && (
+          <div className="fits">
+            {(() => {
+              const v = VOICES.find((x) => x.id === voice)!;
+              const sugs = suggestKeys(project, v.lo, v.hi, clefStaff).slice(0, 3);
+              if (!sugs.length) return <small>Ezgide nota yok.</small>;
+              return sugs.map((x) => (
+                <button
+                  key={x.shift}
+                  type="button"
+                  disabled={x.shift === 0}
+                  title={x.margin < 0 ? 'Tam sığmıyor; en yakın' : undefined}
+                  onClick={() => change((p) => transposeProject(p, x.shift))}
+                >
+                  {x.shift === 0 ? 'Bu ton uygun' : `${keyName(x.key)} (${x.shift > 0 ? '+' : ''}${x.shift})`}
+                  {x.margin < 0 ? ' ⚠' : ''}
+                </button>
+              ));
+            })()}
+          </div>
+        )}
+      </div>
     </section>
   );
 
   const exportPanel = <ExportPanel view={view} partName={partMode ? part.name.split(' ')[0] : ''} perLine={perLine} onImport={(p) => void importProject(p)} />;
   const selHit = ed.active && ed.selected ? getEvent(project, ed.pos) : null;
-  const selection = !partMode && selHit ? <SelectionFields ev={selHit.e} run={run} /> : null;
+  const chordSugs = selHit && !selHit.e.chord ? suggestChords(project, ed.pos.bar, ed.pos.staff ?? 0, ed.pos.tick).slice(0, 4).map((x) => x.symbol) : [];
+  const selection = !partMode && selHit ? <SelectionFields ev={selHit.e} run={run} chords={chordSugs} /> : null;
   const keypad = (
     <Keypad
       dur={ed.dur}
@@ -659,7 +783,19 @@ export function App() {
         <div className="tgroup">
           <Tool icon={<IconMic />} label="Sesten" aria="Sesten nota" title="Kayıttan ya da ses dosyasından nota yaz" onClick={() => setAudioSheet(true)} haspopup />
           <Tool icon={<IconCamera />} label="Fotoğraftan" aria="Fotoğraftan nota" title="Nota sayfası fotoğrafından nota yaz" onClick={() => setPhotoSheet(true)} haspopup />
+          {!wide && (
+            <span ref={moreBtn} className="more-anchor">
+              <Tool icon={<IconMore />} label="Diğer" aria="Diğer araçlar" title="Söyle yapsın, Sahne, Akort, Kalem, Set" onClick={() => setMore((x) => !x)} expanded={more} menu />
+            </span>
+          )}
         </div>
+        {wide && (
+          <div className="tgroup">
+            {extraTools.map((t) => (
+              <Tool key={t.label} {...t} />
+            ))}
+          </div>
+        )}
         {!wide && (
           <div className="tgroup">
             <Tool icon={<IconSliders />} label="Eser" aria="Eser ayarları" onClick={() => togglePanel('eser')} expanded={panel === 'eser'} />
@@ -667,6 +803,37 @@ export function App() {
           </div>
         )}
       </nav>
+      {more && !wide && (
+        <div className="tool-menu-back" onClick={() => setMore(false)}>
+          <div
+            className="tool-menu"
+            role="menu"
+            aria-label="Diğer araçlar"
+            style={moreBtn.current ? { top: moreBtn.current.getBoundingClientRect().bottom + 4 } : undefined}
+            onKeyDown={(e) => e.key === 'Escape' && setMore(false)}
+          >
+            {extraTools.map((t, i) => (
+              <button
+                key={t.label}
+                type="button"
+                role="menuitem"
+                autoFocus={i === 0}
+                className={t.expanded ? 'on' : ''}
+                aria-label={t.aria}
+                title={t.title}
+                onClick={() => {
+                  setMore(false);
+                  t.onClick();
+                }}
+              >
+                {t.icon}
+                <span className="tm-label">{t.label}</span>
+                <small>{t.hint}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <PlayBar
         playing={playing}
@@ -755,7 +922,47 @@ export function App() {
             </p>
           )}
 
+          {pen && !partMode && (
+            <div className="pen-bar" role="toolbar" aria-label="Kalem">
+              {(['red', 'blue', 'gray'] as const).map((c) => (
+                <button key={c} type="button" className={pen === c ? 'on' : ''} aria-pressed={pen === c} aria-label={{ red: 'Kırmızı kalem', blue: 'Mavi kalem', gray: 'Kurşun kalem' }[c]} onClick={() => setPen(c)}>
+                  <span className="dot" style={{ background: PEN_COLOR[c] }} />
+                </button>
+              ))}
+              <button type="button" className={pen === 'erase' ? 'on' : ''} aria-pressed={pen === 'erase'} onClick={() => setPen('erase')}>
+                Silgi
+              </button>
+              <button
+                type="button"
+                disabled={!project.annotations?.length}
+                onClick={() => {
+                  if (confirm('Bu eserdeki tüm kalem işaretleri silinsin mi? (Geri al ile geri getirilebilir.)'))
+                    change((p) => {
+                      const r = { ...p };
+                      delete r.annotations;
+                      return r;
+                    });
+                }}
+              >
+                Hepsini sil
+              </button>
+              <button type="button" onClick={() => setPen(null)}>
+                Bitti
+              </button>
+            </div>
+          )}
+
           <ScoreView
+            pen={partMode ? null : pen}
+            onAnnotate={(a) => change((p) => ({ ...p, annotations: [...(p.annotations ?? []), a] }))}
+            onErase={(i) =>
+              change((p) => {
+                const list = (p.annotations ?? []).filter((_, k) => k !== i);
+                const r: Project = { ...p, annotations: list };
+                if (!list.length) delete r.annotations;
+                return r;
+              })
+            }
             project={view}
             measuresPerLine={perLine}
             zoom={zoom}
@@ -782,7 +989,10 @@ export function App() {
           />
 
           <footer className="foot">
-            Değişiklikler bu cihazda otomatik kaydedilir · Çalgı sesleri: FluidR3_GM (Frank Wen), CC BY 3.0 · Sürüm {SURUM}
+            Değişiklikler bu cihazda otomatik kaydedilir · Çalgı sesleri: FluidR3_GM (Frank Wen), CC BY 3.0 · Sürüm {SURUM} ·{' '}
+            <button type="button" className="link" onClick={() => setAbout(true)}>
+              Hakkında ve lisanslar
+            </button>
           </footer>
         </main>
 
@@ -840,6 +1050,37 @@ export function App() {
         <div className="toast" role="status" aria-live="polite" data-testid="toast">
           {toast}
         </div>
+      )}
+
+      {stage && <StageView items={stage} onClose={() => setStage(null)} />}
+      {tuner && <TunerSheet onClose={() => setTuner(false)} />}
+      {about && <AboutSheet onClose={() => setAbout(false)} />}
+      {command && (
+        <CommandSheet
+          project={project}
+          onApply={(p) => {
+            change(() => p);
+            setEd((e) => e && { ...e, pos: clampPos(p, e.pos), selected: false, last: null, range: null });
+          }}
+          onClose={() => setCommand(false)}
+        />
+      )}
+
+      {setlistOpen && repo.current && (
+        <SetlistSheet
+          repo={repo.current}
+          current={project}
+          onStage={(items) => {
+            setSetlistOpen(false);
+            stopPlay();
+            setStage(items);
+          }}
+          onOpen={async (p) => {
+            setSetlistOpen(false);
+            if (p.id !== project.id) await open(p);
+          }}
+          onClose={() => setSetlistOpen(false)}
+        />
       )}
 
       {photoSheet && (
@@ -908,15 +1149,18 @@ function Tool({
   disabled,
   haspopup,
   expanded,
+  menu,
 }: {
   icon: React.ReactNode;
   label: string;
   aria: string;
   title?: string;
+  hint?: string;
   onClick: () => void;
   disabled?: boolean;
   haspopup?: boolean;
   expanded?: boolean;
+  menu?: boolean;
 }) {
   return (
     <button
@@ -926,7 +1170,7 @@ function Tool({
       disabled={disabled}
       aria-label={aria}
       title={title ?? aria}
-      aria-haspopup={haspopup ? 'dialog' : undefined}
+      aria-haspopup={menu ? 'menu' : haspopup ? 'dialog' : undefined}
       aria-expanded={expanded}
     >
       {icon}
@@ -957,8 +1201,9 @@ function Position({ project, ed }: { project: Project; ed: EditorState }) {
 }
 
 /** Seçili notanın akor, söz (kıtalar) ve yazı alanları (telefonda tuş takımının üstünde, geniş ekranda denetçide). */
-function SelectionFields({ ev: sel, run }: { ev: NonNullable<ReturnType<typeof getEvent>>['e']; run: (c: Command) => void }) {
+function SelectionFields({ ev: sel, run, chords }: { ev: NonNullable<ReturnType<typeof getEvent>>['e']; run: (c: Command) => void; chords: string[] }) {
   const [verse, setVerse] = useState(1);
+  const [bump, setBump] = useState(0);
   const verses = sel.kind === 'note' ? [sel.lyric ?? '', ...(sel.verses ?? [])] : [];
   const count = Math.max(2, Math.min(4, verses.filter(Boolean).length + 1));
   return (
@@ -966,13 +1211,25 @@ function SelectionFields({ ev: sel, run }: { ev: NonNullable<ReturnType<typeof g
       <label>
         Akor
         <input
-          key={`c-${sel.id}`}
+          key={`c-${sel.id}-${bump}`}
           defaultValue={sel.chord ?? ''}
           placeholder="Am, D7…"
           autoCapitalize="off"
           autoCorrect="off"
           onChange={(e) => run({ type: 'text', field: 'chord', value: e.target.value })}
         />
+        {chords.length > 0 && (
+          <span className="chord-sugs" role="group" aria-label="Önerilen akorlar">
+            {chords.map((c) => (
+              <button key={c} type="button" aria-label={`Akor öner: ${c}`} onClick={() => {
+                run({ type: 'text', field: 'chord', value: c });
+                setBump((x) => x + 1);
+              }}>
+                {c}
+              </button>
+            ))}
+          </span>
+        )}
       </label>
       {sel.kind === 'note' && (
         <label>
@@ -1057,4 +1314,11 @@ function UsulEditor({ project, onChange }: { project: Project; onChange: (u: Str
       <small className="muted">Metronom açıkken çalınır. Düm kalın, tek ince, ke hafif.</small>
     </div>
   );
+}
+
+/** MIDI numarasını gösterim için perdeye çevirir (diyezle). */
+function fromMidiLabel(m: number) {
+  const names = ['C', 'C', 'D', 'D', 'E', 'F', 'F', 'G', 'G', 'A', 'A', 'B'] as const;
+  const pc = ((m % 12) + 12) % 12;
+  return { step: names[pc], alter: [1, 3, 6, 8, 10].includes(pc) ? 1 : 0, octave: Math.floor(m / 12) - 1 };
 }

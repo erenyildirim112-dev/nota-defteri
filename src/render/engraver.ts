@@ -128,6 +128,8 @@ export interface PagesRequest {
   mei: string;
   /** A4 sayfa için ölçek (%). */
   scale: number;
+  /** Ekran sayfası (sahne modu): Verovio biriminde genişlik/yükseklik; satırlar kendiliğinden kesilir. */
+  screen?: { width: number; height: number };
 }
 
 /**
@@ -135,16 +137,17 @@ export interface PagesRequest {
  * başlık ve besteci ilk sayfanın başında (MEI başlığından).
  */
 export function engravePages(tk: VerovioToolkit, req: PagesRequest): string[] {
+  const sc = req.screen;
   tk.setOptions({
     ...BASE_OPTIONS,
-    pageWidth: 2100,
-    pageHeight: 2970,
-    pageMarginLeft: 100,
-    pageMarginRight: 100,
-    pageMarginTop: 80,
-    pageMarginBottom: 80,
+    pageWidth: sc ? sc.width : 2100,
+    pageHeight: sc ? sc.height : 2970,
+    pageMarginLeft: sc ? 40 : 100,
+    pageMarginRight: sc ? 40 : 100,
+    pageMarginTop: sc ? 40 : 80,
+    pageMarginBottom: sc ? 40 : 80,
     adjustPageHeight: false,
-    breaks: 'encoded',
+    breaks: sc ? 'auto' : 'encoded',
     scale: req.scale,
     header: 'auto',
     footer: 'none',

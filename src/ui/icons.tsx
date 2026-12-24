@@ -32,6 +32,42 @@ export const IconFolder = (p: P) => (
   </Svg>
 );
 
+export const IconStage = (p: P) => (
+  <Svg {...p}>
+    <rect x="5" y="3" width="14" height="18" rx="1.5" />
+    <path d="M8 8h8M8 11h8M8 14h5" />
+    <path d="M2.5 9.5 1 12l1.5 2.5M21.5 9.5 23 12l-1.5 2.5" />
+  </Svg>
+);
+
+export const IconTuner = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 3v7a3 3 0 0 0 6 0V3M12 13v8M9 21h6" />
+  </Svg>
+);
+
+export const IconMore = (p: P) => (
+  <Svg {...p}>
+    <circle cx="5" cy="12" r="1.4" fill="currentColor" />
+    <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+    <circle cx="19" cy="12" r="1.4" fill="currentColor" />
+  </Svg>
+);
+
+export const IconPen = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z" />
+    <path d="M14.5 6.5l3 3" />
+  </Svg>
+);
+
+export const IconList = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 6h11M9 12h11M9 18h11" />
+    <path d="M4 5.5v1M4 11.5v1M4 17.5v1" strokeWidth={2.5} />
+  </Svg>
+);
+
 export const IconNew = (p: P) => (
   <Svg {...p}>
     <path d="M14 3H7a1.5 1.5 0 0 0-1.5 1.5v15A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V7.5z" />

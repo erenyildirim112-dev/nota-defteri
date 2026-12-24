@@ -62,13 +62,16 @@ test('yakınlaştırma: porte büyür, sayfa içinde kayar, ayar hatırlanır; s
   const score = page.getByTestId('score');
   await expect(score.locator('svg g.note').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.page-title')).toHaveText('Örnek Ezgi');
-  const before = (await score.locator('svg').first().boundingBox())!.height;
+  // Çizim yenilenirken SVG bir an yerinden kalkabilir: ölçüm null dönerse 0 sayılır, bekleme sürer.
+  const height = async () => (await score.locator('svg').first().boundingBox())?.height ?? 0;
+  await expect.poll(height, { timeout: 20_000 }).toBeGreaterThan(0);
+  const before = await height();
 
   await page.getByRole('button', { name: 'Yakınlaştır' }).click();
   await page.getByRole('button', { name: 'Yakınlaştır' }).click();
   await expect(page.locator('.zoom-val')).toHaveText('%130');
   await expect
-    .poll(async () => (await score.locator('svg').first().boundingBox())!.height, { timeout: 20_000 })
+    .poll(height, { timeout: 20_000 })
     .toBeGreaterThan(before * 1.2);
   // Belge yana taşmaz; kaydırma sayfanın içinde.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(430);

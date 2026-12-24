@@ -3,6 +3,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/fotograftan-nota.ts": { "maxDuration": 300 }
+    "api/fotograftan-nota.ts": { "maxDuration": 300 },
+    "api/komut.ts": { "maxDuration": 120 }
   }
 }

@@ -344,3 +344,54 @@ tests/e2e/      Playwright
   Durum yalnız renkle verilmez: etkin düğmelerde `aria-pressed`, açık panelde `aria-expanded`, seçimin perdesi durum çubuğunda yazılı. Açık ve koyu temada (koyu kâğıt) aynı düzen.
 - **Dokunma hedefleri:** bütün düğmeler en az 44 px. Görünüşte küçük olanların (yakınlaştırma, palet sekmeleri, bildirim kapatma) dokunma alanı 44 px'e genişletildi.
 - Uçtan uca testler yeni düzene göre güncellendi: Eser ayarları ve Paylaş artık düğme (`getByRole('button', …)`).
+
+### Eksikler tamamlandı (rapordan sonra)
+- **Güvence:** Eserler → **Yedekle / Geri yükle**. Tüm eserler, klasörler ve set listeleri tek bir JSON dosyasında. Geri yüklemede aynı kimlikli eserin yenisi kalır. Açılışta kalıcı depolama istenir (iOS'un siteyi silme riskine karşı).
+- **Yazım işaretleri:** tuş takımında yeni **Süsleme** paleti:
+  - legato yayı, crescendo / diminuendo çatalı (aralığa da uygulanır);
+  - tril, mordan, grupetto, tremolo, glissando;
+  - çarpma (üstten / alttan) ve apojiyatür;
+  - yay yönü, flajole, parmak numarası, nota üstü yazı (pizz., arco, con sord., sul pont.…).
+  - **Ölçü** paneli: prova harfi (A, B, C… sırayla), ölçü üstüne kırmızı icracı notu.
+  - Söz satırları 1–4 (kıta). Süre değişince işaretler korunur.
+- **Ölçü seçimi:** Ölçü → Seç, sonra ◀ ▶ ya da başka ölçüye dokunma (ya da ⇧ ile dokunma) seçimi genişletir. Seçimle yapılabilenler:
+  - **kopyala / kes / yapıştır** (⌘C/⌘X/⌘V; pano cihazda kalır, başka esere de yapıştırılır), **boşalt**, **ölçüleri sil**, **çoğalt** (⌘D);
+  - ▲ ▼ seçimi transpoze eder;
+  - artikülasyon, dinamik, çatal ve yay tüm seçime uygulanır.
+  - Usulü farklı ölçüye yapıştırma engellenir. Silinen ölçüdeki usul/ton/tempo değişimi sonrakine taşınır.
+- **Eser içinde değişim:** Ölçü panelinde 2. ölçüden itibaren **usul, ton, tempo** değiştirilebilir. Çizimde, çalmada, MIDI (meta olaylar) ve MusicXML'de yer alır. Usul değişince sonraki notalar yeniden ölçülenir.
+- **Tek portede iki ses** ve partisyonun tüm portelerinin birlikte çalınması (çalma çubuğunda porte susturma).
+- **Çalma:**
+  - süslemeler, tremolo, glissando, staccato, pizz. (arco'ya kadar), legato ve çatal ses yüksekliği duyulur;
+  - eser içindeki tempo değişimleri uygulanır;
+  - **hız** (%50–%125), **döngü** (seçili ölçüleri ya da tüm eseri tekrar tekrar);
+  - **usul vuruşu:** Türk usulünde metronom yerine düm / tek / ke. Hazır: Nim Sofyan, Semai, Sofyan. Diğerleri Eser ayarlarında vuruş vuruş düzenlenir.
+- **Parti çıkarma:** partisyonda Paylaş → **Partiler (N PDF)**: her çalgıya ayrı PDF. Boş ölçüler çok ölçülük es olarak birleşir.
+- **Sahne modu** (araç çubuğunda Sahne):
+  - tam ekran sayfa; büyük / küçük nota, gece (beyaz nota, siyah zemin);
+  - ekran kararmaz;
+  - sayfa çevirme: dokunma (sol / sağ), kaydırma, ◀ ▶, PageUp/PageDown, boşluk, Bluetooth sayfa çevirme pedalı;
+  - **Beni dinle:** mikrofon çalınan notayı takip eder, son ölçüye gelince sayfayı kendisi çevirir.
+- **Set listesi** (araç çubuğunda Set):
+  - konser / düğün akışı: eser ekle, sırala, eser başına ±½ ton transpoze ve not;
+  - toplam süre;
+  - **Sahneye çık** (bir eser bitince sonraki), **Tüm set PDF**.
+  - Bulut eşitlemesine dahil.
+- **Akort aleti:** diyapazon 415–444 Hz. **Batı** kipinde sent, **Koma** kipinde Türk müziği koması gösterilir. Referans La sesi çalınır. Ses cihazda işlenir.
+- **Öneriler:**
+  - seçili notanın olduğu vuruşa uyan **akorlar** (tek dokunuşla yazılır);
+  - Eser ayarları → **Şarkıcıya göre ton**: ses türüne (soprano … bas) göre eserin rahat oturacağı ilk üç ton.
+- **Sesten makam notası:** Sesten nota → Perde yazımı **Makam**. Eşit düzenden ayrılan perdeler AEU değiştiricisiyle (koma, bakiye, küçük / büyük mücennep) yazılır.
+- **Söyle, yapsın** (araç çubuğunda ✦): doğal dille düzenleme, ör. “Eseri Fa majöre aktar”, “9. ölçüye A prova harfi koy”, “3. ölçüyü şöyle yaz: Sol dörtlük, La sekizlik…”.
+  - Notanın metin hâli ve komut sunucu fonksiyonuna gider (`sunucu/komut.ts`, Vercel girişi `api/komut.ts`). Claude yapılandırılmış bir işlem listesi döndürür (şema: `src/command/schema.ts`).
+  - Uygulama her işlemi kendisi denetleyip uygular (`src/command/apply.ts`). Yapılamayanlar gerekçesiyle listelenir; tümü tek **Geri al** ile geri alınır.
+  - **Anahtar yalnız sunucuda.** Komut en fazla 600 karakter, nota anlatımı en fazla 60 000 karakter. IP başına ve günlük oran sınırı var: `NOTA_KOMUT_IP_SINIRI` (varsayılan 12/dk), `NOTA_KOMUT_GUNLUK_SINIR` (600). Erişim kodu ve izinli kaynaklar fotoğraf sunucusuyla aynı (`NOTA_ERISIM_KODU`, `NOTA_IZINLI_KAYNAKLAR`).
+  - İstemci adresi fotoğraf sunucusu ayarından türetilir (`…/api/fotograftan-nota` → `…/api/komut`). **Bu özellik için Vercel'deki sunucu yeniden yayınlanmalıdır.**
+- **Paylaşım bağlantısı:** Paylaş → **Bağlantı**.
+  - Eser sıkıştırılıp adresin `#e=` kısmına yazılır. Bu kısım sunucuya gitmez; ses, fotoğraf ve kalem işaretleri bağlantıya girmez.
+  - Alan kişide yeni bir eser olarak açılır. İçerik sıkı biçimde doğrulanır (`src/io/validate.ts`). Bağlantı en fazla 60 000 karakter; daha uzun eserlerde MusicXML önerilir.
+- **Kalem** (araç çubuğunda): notanın üstüne kırmızı, mavi ya da kurşun kalemle işaret çizilir; silgi ve “hepsini sil” var.
+  - Çizgiler ölçüye bağlıdır: yakınlaştırma ya da satır düzeni değişince ölçüyle gider; araya ölçü girince de yerinde kalır.
+  - Sahne modunda görünür, baskıya girmez.
+- **Erişilebilirlik:** her nota satırı ekran okuyucuya ölçü ölçü okunur (“1. ölçü: Do4 dörtlük (akor C), …”).
+- **Hakkında ve lisanslar:** alt bilgideki bağlantı; sürüm, gizlilik notları ve açık kaynak bileşenlerin lisansları (Verovio LGPL-3.0, Leipzig OFL, FluidR3_GM CC BY 3.0, Basic Pitch / TF.js / Dexie Apache-2.0, React / jsPDF / Zod MIT).

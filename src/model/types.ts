@@ -196,8 +196,21 @@ export interface Project {
   photo?: { badBars: { measure: number; detail: string }[]; uncertain: { measure: number; note: string }[] };
   /** Usul kalıbı: vuruş grubu başına düm / tek / ke ('' = vurulmaz). Metronom bunu çalar. */
   usul?: ('düm' | 'tek' | 'ke' | '')[];
+  /** Kalemle notanın üstüne çizilen işaretler (kişisel; baskıya ve dışa aktarıma girmez). */
+  annotations?: Annotation[];
   /** Çöp kutusuna atıldığı an (yoksa etkin). Çöpten geri alınabilir; 30 gün sonra kalıcı silinir. */
   deletedAt?: number;
+}
+
+/**
+ * Kalem işareti: bir ölçüye bağlı çizgi. Noktalar ölçü kutusuna göre 0–1 (x, y sırayla); ölçü
+ * genişliği değişse de (yakınlaştırma, satırdaki ölçü sayısı) işaret ölçüyle birlikte gider.
+ */
+export interface Annotation {
+  /** Ölçünün kimliği (MeasureMeta.id): araya ölçü girse de işaret kendi ölçüsünde kalır. */
+  measure: string;
+  color: 'red' | 'blue' | 'gray';
+  points: number[];
 }
 
 export interface Folder {

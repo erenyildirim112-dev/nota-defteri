@@ -41,3 +41,14 @@ function stripName<T extends { name?: string }>(s: T): T {
   void _drop;
   return rest as T;
 }
+
+/**
+ * Partisyondan tek partiyi çıkarır (müzisyene gönderilecek parti). Ölçü işaretleri, değişimler ve
+ * akorlar (ilk portedeyse) korunur; parti adı başlığa eklenir.
+ */
+export function extractPart(p: Project, staff: number): Project {
+  const st = p.staves[staff];
+  if (!st) return p;
+  const name = staffNames(p)[staff];
+  return { ...p, title: `${p.title || 'Nota'} — ${name}`, staves: [stripName(st)] };
+}
