@@ -2,13 +2,15 @@
  * Nota girişi komutları. Klavye kısayolları ve ekran klavyesi aynı komutlara çevrilir;
  * komutlar saf fonksiyondur (birim testleri tests/unit/editor.test.ts).
  */
+import { keyAt, rebarAll, setKeyChange, setMeterChange, setTempoChange } from '../model/changes';
+import { clearMeasures, copyMeasures, deleteMeasures, duplicateMeasures, getClipboard, normRange, pasteMeasures, setClipboard, type Range } from '../model/clip';
 import {
-  changeDuration, clampPos, getEvent, insertMeasure, moveLeft, moveRight, setBarline, setDynamic, setKoma, setMeasureMark, setPitches, setText,
-  toggleArtic, toggleTie, toRest, writeAt, writeTuplet, type Pos, type WriteSpec,
+  changeDuration, clampPos, getEvent, insertMeasure, moveLeft, moveRight, nextRehearsal, setBarline, setDynamic, setEventText, setFinger, setHairpin,
+  setKoma, setMeasureMark, setMeasureText, setOrnament, setPitches, setText, setVerse, toggleArtic, toggleGliss, toggleGrace, toggleSlur, toggleTie,
+  toggleTrem, toRest, voiceOf, writeAt, writeTuplet, type Pos, type WriteSpec,
 } from '../model/edit';
 import { bottomLine, fromDiatonic, nearestOctave, stepPitch } from '../model/pitch';
-import { rebar } from '../model/rebar';
-import type { Artic, Barline, DurBase, Duration, Dynamic, Jump, Pitch, Project, Step } from '../model/types';
+import type { Artic, Barline, DurBase, Duration, Dynamic, Jump, KeySig, Meter, Ornament, Pitch, Project, Step } from '../model/types';
 
 export interface EditorState {
   active: boolean;
@@ -20,6 +22,8 @@ export interface EditorState {
   last: Pos | null;
   /** Triole kipi: yazılan notalar triole grubu olur. */
   tuplet?: boolean;
+  /** Ölçü seçimi (kopyala, yapıştır, sil…). Varken oklar seçimi genişletir, ▲▼ seçimi transpoze eder. */
+  range?: Range | null;
 }
 
 export type Command =
@@ -46,7 +50,28 @@ export type Command =
   | { type: 'mark'; field: 'sign'; value: 'segno' | 'coda' }
   | { type: 'mark'; field: 'jump'; value: Jump }
   | { type: 'koma'; aeu: number }
-  | { type: 'staff'; staff: number };
+  | { type: 'staff'; staff: number }
+  | { type: 'slur' }
+  | { type: 'hairpin'; value: 'cresc' | 'dim' | 'stop' }
+  | { type: 'ornament'; value: Ornament }
+  | { type: 'trem' }
+  | { type: 'gliss' }
+  | { type: 'grace'; dir: 1 | -1; slash: boolean }
+  | { type: 'finger'; value: string }
+  | { type: 'eventText'; value: string }
+  | { type: 'verse'; verse: number; value: string }
+  | { type: 'measureText'; field: 'rehearsal' | 'note'; value?: string }
+  | { type: 'meterChange'; meter?: Meter }
+  | { type: 'keyChange'; key?: KeySig }
+  | { type: 'tempoChange'; tempo?: number }
+  | { type: 'select' }
+  | { type: 'selectTo'; bar: number }
+  | { type: 'copy' }
+  | { type: 'cut' }
+  | { type: 'paste' }
+  | { type: 'clearRange' }
+  | { type: 'deleteRange' }
+  | { type: 'duplicate' };
 
 /** Tarifteki süre tuşları: 1 dörtlük · 2 ikilik · 3 birlik · 4 sekizlik · 5 on altılık · 6 otuz ikilik. */
 export const DIGIT_DURATION: Record<string, DurBase> = { '1': 4, '2': 2, '3': 1, '4': 8, '5': 16, '6': 32 };
@@ -66,6 +91,8 @@ export function initialEditor(p: Project): EditorState {
 export interface Result {
   project: Project;
   ed: EditorState;
+  /** Kullanıcıya gösterilecek kısa ileti (ör. "4 ölçü kopyalandı"). */
+  message?: string;
 }
 
 function selectedNote(p: Project, ed: EditorState) {
@@ -76,7 +103,42 @@ function selectedNote(p: Project, ed: EditorState) {
 
 const atEvent = (p: Project, pos: Pos) => getEvent(p, pos)?.e ?? null;
 
-const KEEPS_LAST = new Set<Command['type']>(['write', 'letter', 'accidental', 'duration', 'dot', 'text', 'barline', 'tuplet', 'artic', 'dynamic', 'mark', 'koma']);
+const KEEPS_LAST = new Set<Command['type']>([
+  'write', 'letter', 'accidental', 'duration', 'dot', 'text', 'barline', 'tuplet', 'artic', 'dynamic', 'mark', 'koma',
+  'slur', 'hairpin', 'ornament', 'trem', 'gliss', 'grace', 'finger', 'eventText', 'verse', 'measureText', 'meterChange', 'keyChange', 'tempoChange',
+]);
+
+/** Seçimi koruyan komutlar (öbürleri seçimi kapatır). */
+const KEEPS_RANGE = new Set<Command['type']>(['up', 'down', 'left', 'right', 'select', 'selectTo', 'copy', 'paste', 'duplicate', 'artic', 'dynamic', 'hairpin', 'slur']);
+
+/** Seçimdeki (imlecin portesindeki) tüm notaları basamakla kaydırır. */
+function shiftRange(p: Project, staff: number, r: Range, delta: number): Project {
+  return {
+    ...p,
+    staves: p.staves.map((s, si) =>
+      si !== staff
+        ? s
+        : {
+            ...s,
+            voices: s.voices.map((v) => ({
+              ...v,
+              bars: v.bars.map((b, bi) =>
+                bi < r.from || bi > r.to
+                  ? b
+                  : {
+                      events: b.events.map((e) => {
+                        if (e.kind !== 'note') return e;
+                        const f = keyAt(p, bi).fifths;
+                        const mv = (x: Pitch) => stepPitch(x, delta, f);
+                        return { ...e, pitches: e.pitches.map(mv), ...(e.graces ? { graces: e.graces.map((g) => ({ ...g, pitches: g.pitches.map(mv) })) } : {}) };
+                      }),
+                    },
+              ),
+            })),
+          },
+    ),
+  };
+}
 
 /** İşaretin konacağı olay: seçili olay, yoksa az önce yazılan, yoksa imlecin üstündeki. */
 function markTarget(p: Project, ed: EditorState): Pos | null {
@@ -91,13 +153,95 @@ function put(p: Project, ed: EditorState, spec: WriteSpec): { project: Project; 
 }
 
 export function apply(project: Project, ed0: EditorState, cmd: Command): Result {
-  const r = applyInner(project, ed0, cmd);
-  if (!KEEPS_LAST.has(cmd.type) && r.ed.last) return { ...r, ed: { ...r.ed, last: null } };
+  let r: Result;
+  try {
+    r = applyInner(project, ed0, cmd);
+  } catch (e) {
+    return { project, ed: ed0, message: `⚠ ${(e as Error).message}` };
+  }
+  if (!KEEPS_LAST.has(cmd.type) && r.ed.last) r = { ...r, ed: { ...r.ed, last: null } };
+  if (!KEEPS_RANGE.has(cmd.type) && r.ed.range) r = { ...r, ed: { ...r.ed, range: null } };
   return r;
 }
 
+function rangeInner(project: Project, ed: EditorState, cmd: Command, r: Range): Result | null {
+  const staff = ed.pos.staff ?? 0;
+  const n = r.to - r.from + 1;
+  const label = `${n} ölçü`;
+  switch (cmd.type) {
+    case 'up':
+    case 'down':
+      return { project: shiftRange(project, staff, r, (cmd.type === 'up' ? 1 : -1) * (cmd.octave ? 7 : 1)), ed };
+    case 'left':
+    case 'right': {
+      // Seçimin ucu oynar.
+      const to = Math.max(0, Math.min(project.measures.length - 1, ed.range!.to + (cmd.type === 'right' ? 1 : -1)));
+      return { project, ed: { ...ed, range: { from: ed.range!.from, to }, pos: { ...ed.pos, bar: to, tick: 0 } } };
+    }
+    case 'copy':
+      setClipboard(copyMeasures(project, r));
+      return { project, ed, message: `${label} kopyalandı` };
+    case 'cut':
+      setClipboard(copyMeasures(project, r));
+      return { project: clearMeasures(project, r), ed, message: `${label} kesildi` };
+    case 'clearRange':
+    case 'delete':
+      return { project: clearMeasures(project, r), ed: { ...ed, selected: false } };
+    case 'deleteRange': {
+      const p = deleteMeasures(project, r);
+      return { project: p, ed: { ...ed, pos: clampPos(p, { ...ed.pos, bar: r.from, tick: 0 }), selected: false }, message: `${label} silindi` };
+    }
+    case 'duplicate': {
+      const d = duplicateMeasures(project, r);
+      return { project: d.project, ed: { ...ed, range: d.range, pos: { ...ed.pos, bar: d.range.from, tick: 0 } }, message: `${label} çoğaltıldı` };
+    }
+    case 'artic':
+    case 'dynamic':
+    case 'hairpin':
+    case 'slur': {
+      // Seçimin tamamına: artikülasyon her notaya, dinamik/çatal/legato baştan sona.
+      const v = voiceOf(project, staff).bars;
+      const posOf = (bar: number, tick: number): Pos => (staff ? { bar, tick, staff } : { bar, tick });
+      const notes: Pos[] = [];
+      for (let b = r.from; b <= r.to; b++) {
+        let t = 0;
+        for (const e of v[b]?.events ?? []) {
+          if (e.kind === 'note') notes.push(posOf(b, t));
+          t += eventTicksOf(e);
+        }
+      }
+      if (!notes.length) return { project, ed };
+      let p = project;
+      const first = notes[0];
+      const last = notes[notes.length - 1];
+      if (cmd.type === 'artic') for (const at of notes) p = toggleArtic(p, at, cmd.value);
+      else if (cmd.type === 'dynamic') p = setDynamic(p, first, cmd.value);
+      else if (cmd.type === 'hairpin' && cmd.value !== 'stop') {
+        p = setHairpin(p, first, cmd.value);
+        if (notes.length > 1) p = setHairpin(p, last, 'stop');
+      } else if (cmd.type === 'slur' && notes.length > 1) {
+        p = toggleSlur(p, first);
+        p = toggleSlur(p, last);
+      }
+      return { project: p, ed };
+    }
+    default:
+      return null;
+  }
+}
+
+const eventTicksOf = (e: { dur: Duration; tuplet?: { num: number; numbase: number } }) => {
+  const base = 1920 / e.dur.base;
+  const dotted = e.dur.dots === 1 ? base * 1.5 : e.dur.dots === 2 ? base * 1.75 : base;
+  return e.tuplet ? (dotted * e.tuplet.numbase) / e.tuplet.num : dotted;
+};
+
 function applyInner(project: Project, ed0: EditorState, cmd: Command): Result {
-  const fifths = project.key.fifths;
+  const fifths = keyAt(project, ed0.pos.bar).fifths;
+  if (ed0.range) {
+    const r = rangeInner(project, ed0, cmd, normRange(ed0.range));
+    if (r) return r;
+  }
   // Kapalı imleç, yazmaya yönelik bir komutla açılır.
   const ed: EditorState = ed0.active || cmd.type === 'escape' ? ed0 : { ...ed0, active: true, pos: clampPos(project, ed0.pos) };
   const sel = selectedNote(project, ed);
@@ -195,7 +339,7 @@ function applyInner(project: Project, ed0: EditorState, cmd: Command): Result {
     case 'barline':
       return { project: setBarline(project, ed.pos.bar, cmd.kind), ed };
     case 'rebar': {
-      const p = rebar(project, project.meter);
+      const p = rebarAll(project);
       return { project: p, ed: { ...ed, pos: clampPos(p, ed.pos), selected: false } };
     }
     case 'text':
@@ -224,6 +368,70 @@ function applyInner(project: Project, ed0: EditorState, cmd: Command): Result {
       if (ed.pitch.aeu !== cmd.aeu) pitch.aeu = cmd.aeu;
       return { project, ed: { ...ed, pitch } };
     }
+    case 'slur':
+    case 'hairpin':
+    case 'ornament':
+    case 'trem':
+    case 'gliss':
+    case 'grace':
+    case 'finger':
+    case 'eventText': {
+      const t = markTarget(project, ed);
+      if (!t) return { project, ed };
+      const f = keyAt(project, t.bar).fifths;
+      const p =
+        cmd.type === 'slur'
+          ? toggleSlur(project, t)
+          : cmd.type === 'hairpin'
+            ? setHairpin(project, t, cmd.value)
+            : cmd.type === 'ornament'
+              ? setOrnament(project, t, cmd.value)
+              : cmd.type === 'trem'
+                ? toggleTrem(project, t)
+                : cmd.type === 'gliss'
+                  ? toggleGliss(project, t)
+                  : cmd.type === 'grace'
+                    ? toggleGrace(project, t, cmd.dir, cmd.slash, f)
+                    : cmd.type === 'finger'
+                      ? setFinger(project, t, cmd.value)
+                      : setEventText(project, t, cmd.value);
+      return { project: p, ed };
+    }
+    case 'verse':
+      return { project: setVerse(project, ed.pos, cmd.verse, cmd.value), ed };
+    case 'measureText': {
+      const bar = ed.pos.bar;
+      const cur = project.measures[bar]?.[cmd.field];
+      // Prova işaretinde değer verilmezse sıradaki harf; varsa kaldırılır.
+      const value = cmd.value ?? (cmd.field === 'rehearsal' && !cur ? nextRehearsal(project, bar) : undefined);
+      return { project: setMeasureText(project, bar, cmd.field, value), ed };
+    }
+    case 'meterChange': {
+      const p = setMeterChange(project, ed.pos.bar, cmd.meter);
+      return { project: p, ed: { ...ed, pos: clampPos(p, { ...ed.pos, tick: 0 }), selected: false } };
+    }
+    case 'keyChange':
+      return { project: setKeyChange(project, ed.pos.bar, cmd.key), ed };
+    case 'tempoChange':
+      return { project: setTempoChange(project, ed.pos.bar, cmd.tempo), ed };
+    case 'select':
+      if (ed.range) return { project, ed: { ...ed, range: null } };
+      return { project, ed: { ...ed, range: { from: ed.pos.bar, to: ed.pos.bar }, selected: false } };
+    case 'selectTo':
+      return { project, ed: { ...ed, range: { from: ed.range?.from ?? ed.pos.bar, to: cmd.bar }, pos: { ...ed.pos, bar: cmd.bar, tick: 0 } } };
+    case 'paste': {
+      const clip = getClipboard();
+      if (!clip) return { project, ed, message: 'Pano boş: önce ölçü seçip kopyalayın' };
+      const p = pasteMeasures(project, ed.pos.bar, clip);
+      const n = clip.meters.length;
+      return { project: p, ed: { ...ed, range: { from: ed.pos.bar, to: ed.pos.bar + n - 1 }, selected: false }, message: `${n} ölçü yapıştırıldı` };
+    }
+    case 'copy':
+    case 'cut':
+    case 'clearRange':
+    case 'deleteRange':
+    case 'duplicate':
+      return { project, ed, message: 'Önce ölçü seçin (Seç)' };
     case 'staff': {
       if (cmd.staff >= project.staves.length) return { project, ed };
       const pos = clampPos(project, { ...ed.pos, staff: cmd.staff });

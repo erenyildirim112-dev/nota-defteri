@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_FOLDER_ID } from '../model/factory';
 import type { Folder, Project } from '../model/types';
+import { shareOrDownload } from '../io/share';
 import { TRASH_DAYS, type Repository } from '../storage/db';
 import { CloudPanel, type CloudStatus } from './CloudPanel';
 
@@ -260,11 +261,97 @@ export function ProjectsSheet(props: Props) {
           ))}
         </ul>
 
+        <BackupBox repo={repo} act={act} />
+
         <details className="cloud-box">
           <summary>Bulut eşitleme</summary>
           <CloudPanel status={props.cloud} onChanged={props.onCloudChanged} onSyncNow={props.onSyncNow} />
         </details>
       </div>
     </div>
+  );
+}
+
+export const LAST_BACKUP = 'yedek.son';
+
+/** Tüm eserleri tek dosyaya yedekleme ve geri yükleme. */
+function BackupBox({ repo, act }: { repo: Repository; act: (fn: () => Promise<unknown>, ok?: string) => Promise<void> }) {
+  const [last, setLast] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    void repo.getMeta<number>(LAST_BACKUP).then((t) => setLast(t ?? null));
+  }, [repo]);
+
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const b = await repo.exportAll();
+      const day = new Date(b.createdAt).toISOString().slice(0, 10);
+      const f = new File([JSON.stringify(b)], `Nota Defteri yedeği ${day}.json`, { type: 'application/json' });
+      const r = await shareOrDownload([f], 'Nota Defteri yedeği');
+      if (r === 'needs-tap') setMsg('Hazır: paylaşmak için düğmeye bir kez daha dokunun.');
+      else if (r !== 'cancelled') {
+        await repo.setMeta(LAST_BACKUP, b.createdAt);
+        setLast(b.createdAt);
+        const n = b.projects.filter((p) => !p.deletedAt).length;
+        setMsg(`${n} eser yedeklendi. Dosyayı iCloud Drive'a ya da kendinize e-postayla saklayın.`);
+      }
+    } catch (e) {
+      setMsg(`⚠ ${(e as Error).message}`);
+    }
+    setBusy(false);
+  };
+
+  const restore = (f: File) =>
+    act(async () => {
+      let data: unknown;
+      try {
+        data = JSON.parse(await f.text());
+      } catch {
+        throw new Error('Dosya okunamadı: JSON değil');
+      }
+      const r = await repo.importAll(data);
+      const parts = [`${r.added} eser eklendi`, r.updated ? `${r.updated} eser güncellendi` : '', r.kept ? `${r.kept} eser bu cihazda daha yeni, korundu` : ''];
+      if (r.folders) parts.push(`${r.folders} klasör`);
+      if (r.setlists) parts.push(`${r.setlists} set listesi`);
+      setMsg(`Geri yüklendi: ${parts.filter(Boolean).join(', ')}.`);
+    });
+
+  return (
+    <details className="cloud-box backup-box">
+      <summary>Yedekleme</summary>
+      <p className="small muted">
+        Eserler yalnız bu cihazda duruyor. Tümünü tek dosyaya yedekleyip güvenli bir yerde saklayın; geri yüklerken hiçbir şey silinmez.
+      </p>
+      <p className="small">{last ? `Son yedek: ${date(last)}` : 'Henüz yedek alınmadı.'}</p>
+      <div className="row-acts">
+        <button type="button" disabled={busy} onClick={() => void save()}>
+          Tüm eserleri yedekle
+        </button>
+        <button type="button" onClick={() => file.current?.click()}>
+          Yedekten geri yükle
+        </button>
+        <input
+          ref={file}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          aria-label="Yedek dosyası"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void restore(f);
+          }}
+        />
+      </div>
+      {msg && (
+        <p className="small" role="status">
+          {msg}
+        </p>
+      )}
+    </details>
   );
 }

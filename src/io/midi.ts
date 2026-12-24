@@ -1,5 +1,6 @@
 /** Standart MIDI dosyası (biçim 1): 1. iz tempo/usul, 2. iz ezgi, 3. iz akorlar. 480 PPQ (modelin tick'iyle aynı). */
-import type { Project } from '../model/types';
+import { keyAt, meterAt } from '../model/changes';
+import type { KeySig, Meter, Project } from '../model/types';
 import { buildTimeline, type Sound } from '../play/timeline';
 
 const PROGRAM: Record<string, number> = { piyano: 0, klavye: 4, yayli: 48, flut: 73, klarnet: 71, saksafon: 65 };
@@ -49,13 +50,28 @@ function notesTrack(sounds: Sound[], ch: number, program: number, name: string, 
 
 export function toMidi(p: Project): Uint8Array {
   const tl = buildTimeline(p);
-  const usPerQuarter = Math.round(60_000_000 / p.tempo);
-  const denomPow = Math.log2(p.meter.unit);
+  const tempo = (t: number, bpm: number) => {
+    const us = Math.round(60_000_000 / bpm);
+    return { t, bytes: [0xff, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255], order: 1 };
+  };
+  const time = (t: number, m: Meter) => ({ t, bytes: [0xff, 0x58, 4, m.count, Math.log2(m.unit), 24, 8], order: 2 });
+  const key = (t: number, k: KeySig) => ({ t, bytes: [0xff, 0x59, 2, k.fifths & 255, k.mode === 'minor' ? 1 : 0], order: 3 });
+  // Usul ve ton değişimleri, çalma sırasındaki ölçü başlarına yazılır (fermatasız düz zaman: tl.marks ile aynı ölçek).
+  const meta: { t: number; bytes: number[]; order: number }[] = [];
+  let last = { m: '', k: '' };
+  for (const mk of tl.marks) {
+    if (meta.some((x) => x.t === mk.at)) continue;
+    const m = meterAt(p, mk.bar);
+    const k = keyAt(p, mk.bar);
+    const ids = { m: `${m.count}/${m.unit}`, k: `${k.fifths}${k.mode}` };
+    if (ids.m !== last.m) meta.push(time(mk.at, m));
+    if (ids.k !== last.k) meta.push(key(mk.at, k));
+    last = ids;
+  }
   const conductor = track([
     { t: 0, bytes: [0xff, 0x03, ...vlq(str(p.title).length), ...str(p.title)], order: 0 },
-    { t: 0, bytes: [0xff, 0x51, 3, (usPerQuarter >> 16) & 255, (usPerQuarter >> 8) & 255, usPerQuarter & 255], order: 1 },
-    { t: 0, bytes: [0xff, 0x58, 4, p.meter.count, denomPow, 24, 8], order: 2 },
-    { t: 0, bytes: [0xff, 0x59, 2, p.key.fifths & 255, p.key.mode === 'minor' ? 1 : 0], order: 3 },
+    ...tl.tempos.map((x) => tempo(x.at, x.bpm)),
+    ...(meta.length ? meta : [time(0, p.meter), key(0, p.key)]),
     { t: tl.total, bytes: [0xff, 0x01, 0], order: 9 },
   ]);
   const tracks = [conductor, notesTrack(tl.notes, 0, PROGRAM[p.instrument] ?? 0, 'Ezgi', 1)];

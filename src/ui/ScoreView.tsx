@@ -3,7 +3,7 @@ import { getEvent, type Pos } from '../model/edit';
 import type { Pitch, Project } from '../model/types';
 import { engraver } from '../render/engraverClient';
 import { headerUnits, projectToMeiLines } from '../render/mei';
-import { cursorGeometry, hitTest, type CursorDraw, type Hit } from './geometry';
+import { cursorGeometry, hitTest, staffBoxes, type CursorDraw, type Hit } from './geometry';
 
 function scaleFor(width: number): number {
   if (width < 520) return 44;
@@ -14,8 +14,8 @@ function scaleFor(width: number): number {
 interface Props {
   project: Project;
   measuresPerLine: number;
-  cursor: { active: boolean; pos: Pos; pitch: Pitch; selected: boolean };
-  onTap: (hit: Hit) => void;
+  cursor: { active: boolean; pos: Pos; pitch: Pitch; selected: boolean; range?: { from: number; to: number } | null };
+  onTap: (hit: Hit, shift: boolean) => void;
   /** Çalınmakta olan olayın id'si (vurgulanır). */
   playingId?: string | null;
   /** Yakınlaştırma (çizim ölçeği çarpanı, 1 = %100). */
@@ -37,6 +37,7 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, 
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [draw, setDraw] = useState<(CursorDraw & { ox: number; oy: number }) | null>(null);
+  const [rangeBoxes, setRangeBoxes] = useState<{ left: number; top: number; width: number; height: number }[]>([]);
   const lines = useMemo(() => projectToMeiLines(project, measuresPerLine), [project, measuresPerLine]);
 
   useEffect(() => {
@@ -83,6 +84,22 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, 
     setDraw({ ...g, ox: r.left, oy: r.top });
   }, [state, project, cursor.active, cursor.selected, cursor.pos, cursor.pitch]);
 
+  // Ölçü seçimini çiz (her ölçü için, tüm portelerin üstünden altına bir kutu).
+  const rFrom = cursor.range ? Math.min(cursor.range.from, cursor.range.to) : -1;
+  const rTo = cursor.range ? Math.max(cursor.range.from, cursor.range.to) : -1;
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el || !state || rFrom < 0 || state.project !== project) return setRangeBoxes([]);
+    const r = el.getBoundingClientRect();
+    const byBar = new Map<number, { l: number; r: number; t: number; b: number; s: number }>();
+    for (const b of staffBoxes(el, project)) {
+      if (b.bar < rFrom || b.bar > rTo) continue;
+      const cur = byBar.get(b.bar);
+      byBar.set(b.bar, cur ? { l: Math.min(cur.l, b.left), r: Math.max(cur.r, b.right), t: Math.min(cur.t, b.top), b: Math.max(cur.b, b.bottom), s: b.space } : { l: b.left, r: b.right, t: b.top, b: b.bottom, s: b.space });
+    }
+    setRangeBoxes([...byBar.values()].map((x) => ({ left: x.l - r.left, top: x.t - r.top - x.s * 2, width: x.r - x.l, height: x.b - x.t + x.s * 4 })));
+  }, [state, project, rFrom, rTo]);
+
   // Çalınan notayı görünür tut.
   useEffect(() => {
     if (!playingId) return;
@@ -94,7 +111,7 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, 
     const el = host.current;
     if (!el || !state) return;
     const hit = hitTest(el, state.project, ev.clientX, ev.clientY, ev.target as Element);
-    if (hit) onTap(hit);
+    if (hit) onTap(hit, ev.shiftKey);
   };
 
   return (
@@ -128,6 +145,9 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, 
           ) : (
             <p className="score-msg">Nota motoru yükleniyor…</p>
           )}
+          {rangeBoxes.map((b, i) => (
+            <span key={i} className="range-box" data-testid="range-box" aria-hidden="true" style={b} />
+          ))}
           {draw && (
             <div className="cursor" aria-hidden="true" data-testid="cursor">
               {draw.ledgers.map((ly) => (

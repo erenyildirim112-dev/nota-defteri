@@ -38,8 +38,20 @@ export interface TupletRef {
   numbase: number;
 }
 
-/** Artikülasyonlar: staccato, tenuto, aksan, marcato, fermata (durak). */
-export type Artic = 'stacc' | 'ten' | 'acc' | 'marc' | 'ferm';
+/**
+ * Artikülasyonlar: staccato, tenuto, aksan, marcato, fermata (durak);
+ * yaylılar için aşağı yay (down), yukarı yay (up) ve flajole (harm).
+ */
+export type Artic = 'stacc' | 'ten' | 'acc' | 'marc' | 'ferm' | 'down' | 'up' | 'harm';
+
+/** Süslemeler: tril, mordan, grupetto. */
+export type Ornament = 'tr' | 'mord' | 'turn';
+
+/** Süsleme notası (notadan önce, süresi sayılmaz). `slash`: çarpma (acciaccatura), yoksa appoggiatura. */
+export interface Grace {
+  pitches: Pitch[];
+  slash?: boolean;
+}
 
 /** Dinamikler. "cresc" / "dim" yazıyla gösterilir. */
 export type Dynamic = 'pp' | 'p' | 'mp' | 'mf' | 'f' | 'ff' | 'sfz' | 'fp' | 'cresc' | 'dim';
@@ -52,6 +64,12 @@ interface EventBase {
   artic?: Artic[];
   /** Olayın altına yazılan dinamik. */
   dyn?: Dynamic;
+  /** Legato bağı başlangıcı / bitişi (porte içinde sırayla eşleşir). */
+  slur?: 'start' | 'stop';
+  /** Çatal dinamik: crescendo / diminuendo başı ya da bitişi. */
+  hairpin?: 'cresc' | 'dim' | 'stop';
+  /** Notanın üstüne yazı: pizz., arco, dolce, rit., a tempo… */
+  text?: string;
 }
 
 export interface NoteEvent extends EventBase {
@@ -64,6 +82,17 @@ export interface NoteEvent extends EventBase {
   chord?: string;
   /** Söz hecesi. Sonu "-" ise hece sonraki notada devam eder. */
   lyric?: string;
+  /** Sonraki kıtaların heceleri: [0] = 2. kıta, [1] = 3. kıta… */
+  verses?: string[];
+  /** Notadan önceki süsleme notaları. */
+  graces?: Grace[];
+  ornament?: Ornament;
+  /** Tremolo (sapta üç çizgi: hızlı tekrar). */
+  trem?: boolean;
+  /** Sonraki notaya glissando. */
+  gliss?: boolean;
+  /** Parmak numarası ("0"–"5"; yaylılarda 0 boş tel). */
+  finger?: string;
 }
 
 export interface RestEvent extends EventBase {
@@ -110,6 +139,16 @@ export interface MeasureMeta {
   sign?: 'segno' | 'coda';
   /** Ölçü sonundaki yönlendirme. */
   jump?: Jump;
+  /** Bu ölçüden itibaren usul değişir. */
+  meter?: Meter;
+  /** Bu ölçüden itibaren ton değişir. */
+  key?: KeySig;
+  /** Bu ölçüden itibaren tempo (dörtlük başına vuruş). */
+  tempo?: number;
+  /** Prova işareti: A, B, C… ya da "Nakarat" gibi kısa ad. */
+  rehearsal?: string;
+  /** İcracının notu (ör. "nefes", "şefe bak"); çalınmaz. */
+  note?: string;
 }
 
 export type Mode = 'major' | 'minor';
@@ -155,6 +194,8 @@ export interface Project {
   audio?: import('../audio/transcribe').AudioSource;
   /** Fotoğraftan nota: süresi tutmayan ölçüler ve emin olunamayan yerler (kullanıcı gözden geçirsin diye). */
   photo?: { badBars: { measure: number; detail: string }[]; uncertain: { measure: number; note: string }[] };
+  /** Usul kalıbı: vuruş grubu başına düm / tek / ke ('' = vurulmaz). Metronom bunu çalar. */
+  usul?: ('düm' | 'tek' | 'ke' | '')[];
   /** Çöp kutusuna atıldığı an (yoksa etkin). Çöpten geri alınabilir; 30 gün sonra kalıcı silinir. */
   deletedAt?: number;
 }
@@ -168,5 +209,23 @@ export interface Folder {
   /** Eşitleme için (sistem klasörlerinde 0). */
   updatedAt?: number;
   /** Silinmiş kullanıcı klasörü (eşitleme için iz). */
+  deletedAt?: number;
+}
+
+/** Set listesindeki bir eser: sahne tonu (yarım ton) ve kısa not bu listeye özeldir; eserin kendisi değişmez. */
+export interface SetItem {
+  projectId: string;
+  /** Bu gecenin tonu: eserin kendi transpozesine eklenir (−11…+11). */
+  transpose?: number;
+  note?: string;
+}
+
+/** Konser / düğün akışı: sıralı eserler. */
+export interface Setlist {
+  id: string;
+  name: string;
+  items: SetItem[];
+  createdAt: number;
+  updatedAt: number;
   deletedAt?: number;
 }

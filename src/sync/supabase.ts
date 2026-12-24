@@ -139,7 +139,7 @@ export async function accessToken(cfg: CloudConfig): Promise<string> {
 }
 
 interface Row {
-  kind: 'project' | 'folder';
+  kind: 'project' | 'folder' | 'setlist';
   id: string;
   data: SyncRecord['data'];
   updated_at: number;

@@ -3,7 +3,8 @@ import { createProject } from '../model/factory';
 import { History } from '../model/history';
 import { METER_OPTIONS, meterId } from '../model/meter';
 import { KEY_OPTIONS, keyName } from '../model/pitch';
-import { rebar } from '../model/rebar';
+import { setKeyChange, setMeterChange, setTempoChange } from '../model/changes';
+import { beatsOf, defaultUsul, type Stroke } from '../play/timeline';
 import { sampleProject } from '../model/sample';
 import type { Clef, Project } from '../model/types';
 import { AutoSaver, STATUS_TEXT, type SaveStatus } from '../storage/autosave';
@@ -35,6 +36,7 @@ import { clampPos, getEvent } from '../model/edit';
 import { pitchLabel } from '../model/pitch';
 import { PARTS, partView, transposeKey, transposeProject } from '../model/transpose';
 import { buildTimeline } from '../play/timeline';
+import type { Meter } from '../model/types';
 import { player } from '../play/player';
 import { PlayBar, readPlaySettings, savePlaySettings, type PlaySettings } from './PlayBar';
 import { ExportPanel } from './ExportPanel';
@@ -100,6 +102,13 @@ export function App() {
   const [audioSheet, setAudioSheet] = useState(false);
   const [photoSheet, setPhotoSheet] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((m: string) => {
+    setToast(m);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2600);
+  }, []);
   const [cloud, setCloud] = useState<CloudStatus>({ state: 'off' });
   const syncer = useRef<SyncEngine | null>(null);
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -160,10 +169,17 @@ export function App() {
     setPlayErr(null);
     setLoadingSound(true);
     try {
-      const tl = buildTimeline(p, { from: e?.active ? e.pos : undefined, countIn: s.countIn });
+      const r = e?.range ? { from: Math.min(e.range.from, e.range.to), to: Math.max(e.range.from, e.range.to) } : null;
+      const tl = buildTimeline(p, {
+        from: r ? { bar: r.from, tick: 0 } : e?.active ? e.pos : undefined,
+        until: r && s.loop ? r.to : undefined,
+        countIn: s.countIn,
+        mute: s.mute >= 0 ? [s.mute] : undefined,
+      });
       setPlaying(true);
       await player().play(tl, {
-        tempo: p.tempo,
+        speed: s.speed,
+        loop: s.loop,
         instrument: p.instrument,
         metronome: s.metronome,
         chords: s.chords,
@@ -329,10 +345,12 @@ export function App() {
       const cur = edRef.current;
       if (!h || !cur) return;
       const r = apply(h.present, cur, cmd);
-      if (r.project !== h.present) change(() => r.project, cmd.type === 'text' ? `text:${cmd.field}` : null);
+      if (r.project !== h.present) change(() => r.project, cmd.type === 'text' ? `text:${cmd.field}` : cmd.type === 'verse' ? `verse:${cmd.verse}` : null);
       setEd(r.ed);
+      edRef.current = r.ed;
+      if (r.message) showToast(r.message);
     },
-    [change],
+    [change, showToast],
   );
 
   useEffect(() => {
@@ -351,6 +369,23 @@ export function App() {
         return;
       }
       if (e.key === 'Escape' && playRef.current.playing) stopPlay();
+      // Ölçü seçimi ve pano kısayolları.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        const k = e.key.toLowerCase();
+        const map: Record<string, Command> = { c: { type: 'copy' }, x: { type: 'cut' }, v: { type: 'paste' }, d: { type: 'duplicate' } };
+        if (map[k] && edRef.current?.active) {
+          e.preventDefault();
+          run(map[k]);
+          return;
+        }
+      }
+      if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && edRef.current?.active) {
+        e.preventDefault();
+        const cur = edRef.current;
+        if (!cur.range) run({ type: 'select' });
+        run({ type: e.key === 'ArrowRight' ? 'right' : 'left' });
+        return;
+      }
       const cmd = keyToCommand(e);
       if (cmd) {
         e.preventDefault();
@@ -426,7 +461,7 @@ export function App() {
           value={`${project.key.fifths}:${project.key.mode}`}
           onChange={(e) => {
             const [f, m] = e.target.value.split(':');
-            change((p) => ({ ...p, key: { fifths: Number(f), mode: m as 'major' | 'minor' } }));
+            change((p) => setKeyChange(p, 0, { fifths: Number(f), mode: m as 'major' | 'minor' }));
           }}
         >
           {KEY_OPTIONS.map((k) => (
@@ -442,7 +477,13 @@ export function App() {
           value={meterId(project.meter)}
           onChange={(e) => {
             const m = METER_OPTIONS.find((o) => o.id === e.target.value);
-            if (m) change((p) => rebar(p, m.meter));
+            // Usul kalıbı yeni usule uymaz: silinir.
+            if (m)
+              change((p) => {
+                const r = setMeterChange(p, 0, m.meter);
+                delete r.usul;
+                return r;
+              });
           }}
         >
           {METER_OPTIONS.map((o) => (
@@ -452,6 +493,12 @@ export function App() {
           ))}
         </select>
       </label>
+      <UsulEditor project={project} onChange={(usul) => change((p) => {
+        const r = { ...p };
+        if (usul) r.usul = usul;
+        else delete r.usul;
+        return r;
+      })} />
       <label>
         Tempo (♩=)
         <input
@@ -462,7 +509,7 @@ export function App() {
           value={project.tempo}
           onChange={(e) => {
             const v = Number(e.target.value);
-            if (v >= 20 && v <= 300) change((p) => ({ ...p, tempo: v }), 'tempo');
+            if (v >= 20 && v <= 300) change((p) => setTempoChange(p, 0, v), 'tempo');
           }}
         />
       </label>
@@ -575,6 +622,8 @@ export function App() {
       aeu={project.system === 'aeu'}
       staves={staffNames(project)}
       staff={ed.pos.staff ?? 0}
+      project={ed.active ? project : undefined}
+      ed={ed}
     />
   );
 
@@ -632,6 +681,8 @@ export function App() {
           setPlaySettings(st);
           savePlaySettings(st);
         }}
+        staves={project.staves.length > 1 ? staffNames(project) : undefined}
+        rangeLabel={ed.range ? `${Math.min(ed.range.from, ed.range.to) + 1}–${Math.max(ed.range.from, ed.range.to) + 1}` : null}
       />
 
       {fatal && (
@@ -709,7 +760,12 @@ export function App() {
             measuresPerLine={perLine}
             zoom={zoom}
             cursor={partMode ? { ...ed, active: false } : ed}
-            onTap={(hit) => !partMode && run({ type: 'tap', ...hit })}
+            onTap={(hit, shift) => {
+              if (partMode) return;
+              // Ölçü seçimi açıkken (ya da ⇧ ile) dokunulan ölçüye kadar genişlet.
+              if (ed.range || (shift && ed.active)) run({ type: 'selectTo', bar: hit.pos.bar });
+              else run({ type: 'tap', ...hit });
+            }}
             playingId={playId}
             header={
               <header className="page-head">
@@ -779,6 +835,12 @@ export function App() {
       </footer>
 
       {!wide && !partMode && keypad}
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite" data-testid="toast">
+          {toast}
+        </div>
+      )}
 
       {photoSheet && (
         <PhotoSheet
@@ -894,8 +956,11 @@ function Position({ project, ed }: { project: Project; ed: EditorState }) {
   );
 }
 
-/** Seçili notanın akor ve söz alanları (telefonda tuş takımının üstünde, geniş ekranda denetçide). */
+/** Seçili notanın akor, söz (kıtalar) ve yazı alanları (telefonda tuş takımının üstünde, geniş ekranda denetçide). */
 function SelectionFields({ ev: sel, run }: { ev: NonNullable<ReturnType<typeof getEvent>>['e']; run: (c: Command) => void }) {
+  const [verse, setVerse] = useState(1);
+  const verses = sel.kind === 'note' ? [sel.lyric ?? '', ...(sel.verses ?? [])] : [];
+  const count = Math.max(2, Math.min(4, verses.filter(Boolean).length + 1));
   return (
     <div className="sel-fields" role="group" aria-label="Seçili nota">
       <label>
@@ -911,15 +976,85 @@ function SelectionFields({ ev: sel, run }: { ev: NonNullable<ReturnType<typeof g
       </label>
       {sel.kind === 'note' && (
         <label>
-          Söz
+          <span className="verse-head">
+            Söz
+            <span className="verse-tabs" role="group" aria-label="Kıta">
+              {Array.from({ length: count }, (_, i) => (
+                <button key={i} type="button" className={verse === i + 1 ? 'on' : ''} aria-pressed={verse === i + 1} aria-label={`${i + 1}. kıta`} onClick={() => setVerse(i + 1)}>
+                  {i + 1}
+                </button>
+              ))}
+            </span>
+          </span>
           <input
-            key={`l-${sel.id}`}
-            defaultValue={sel.lyric ?? ''}
-            placeholder="hece-"
-            onChange={(e) => run({ type: 'text', field: 'lyric', value: e.target.value })}
+            key={`l-${sel.id}-${verse}`}
+            defaultValue={verses[verse - 1] ?? ''}
+            placeholder={verse === 1 ? 'hece-' : `${verse}. kıta`}
+            onChange={(e) => run(verse === 1 ? { type: 'text', field: 'lyric', value: e.target.value } : { type: 'verse', verse, value: e.target.value })}
           />
         </label>
       )}
+      <label>
+        Yazı
+        <input
+          key={`x-${sel.id}`}
+          defaultValue={sel.text ?? ''}
+          placeholder="pizz., dolce…"
+          onBlur={(e) => e.target.value.trim() !== (sel.text ?? '') && run({ type: 'eventText', value: e.target.value.trim() || (sel.text ?? '') })}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+        />
+      </label>
+    </div>
+  );
+}
+
+/** Bilinen usul kalıpları (yalnız emin olunanlar); gerisi elle düzenlenir. */
+const USUL_PRESETS: { name: string; meter: Meter; strokes: Stroke[] }[] = [
+  { name: 'Nim Sofyan', meter: { count: 2, unit: 4, groups: [1, 1] }, strokes: ['düm', 'tek'] },
+  { name: 'Semai', meter: { count: 3, unit: 4, groups: [1, 1, 1] }, strokes: ['düm', 'tek', 'tek'] },
+  { name: 'Sofyan', meter: { count: 4, unit: 4, groups: [1, 1, 1, 1] }, strokes: ['düm', '', 'tek', 'ke'] },
+];
+
+const NEXT_STROKE: Record<string, Stroke> = { düm: 'tek', tek: 'ke', ke: '', '': 'düm' };
+
+/** Usul vuruşu: metronom her vuruşta düm / tek / ke çalar. Dokununca sıradakine geçer. */
+function UsulEditor({ project, onChange }: { project: Project; onChange: (u: Stroke[] | undefined) => void }) {
+  const beats = beatsOf(project.meter);
+  const cur: Stroke[] | null = project.usul && project.usul.length === beats.length ? (project.usul as Stroke[]) : null;
+  const presets = USUL_PRESETS.filter((x) => x.meter.count === project.meter.count && x.meter.unit === project.meter.unit);
+  return (
+    <div className="usul wide" role="group" aria-label="Usul vuruşu (metronom)">
+      <span>Usul vuruşu</span>
+      <div className="usul-beats">
+        {cur ? (
+          cur.map((st, i) => (
+            <button
+              key={i}
+              type="button"
+              className={`stroke s-${st || 'bos'}`}
+              aria-label={`${i + 1}. vuruş: ${st || 'boş'} (değiştirmek için dokunun)`}
+              onClick={() => onChange(cur.map((x, k) => (k === i ? NEXT_STROKE[x] : x)))}
+            >
+              {st ? st[0].toUpperCase() + st.slice(1) : '·'}
+            </button>
+          ))
+        ) : (
+          <button type="button" className="stroke" onClick={() => onChange(defaultUsul(project.meter))}>
+            Kalıp yaz (düm / tek)
+          </button>
+        )}
+        {presets.map((x) => (
+          <button key={x.name} type="button" className="stroke preset" onClick={() => onChange(x.strokes)}>
+            {x.name}
+          </button>
+        ))}
+        {cur && (
+          <button type="button" className="stroke preset" aria-label="Usul kalıbını kaldır (düz metronom)" onClick={() => onChange(undefined)}>
+            Düz tık
+          </button>
+        )}
+      </div>
+      <small className="muted">Metronom açıkken çalınır. Düm kalın, tek ince, ke hafif.</small>
     </div>
   );
 }

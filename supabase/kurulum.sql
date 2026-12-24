@@ -3,13 +3,17 @@
 
 create table if not exists public.nota_kayitlar (
   user_id    uuid        not null default auth.uid() references auth.users on delete cascade,
-  kind       text        not null check (kind in ('project', 'folder')),
+  kind       text        not null check (kind in ('project', 'folder', 'setlist')),
   id         text        not null,
   data       jsonb,                      -- null: kalıcı silinmiş (diğer cihazlara iz)
   updated_at bigint      not null,       -- istemci saati (ms), son yazan kazanır
   server_at  timestamptz not null default clock_timestamp(),
   primary key (user_id, kind, id)
 );
+
+-- Eski kurulumu set listelerine açar (bir kez çalıştırmak yeter; yeni kurulumda zararsız).
+alter table public.nota_kayitlar drop constraint if exists nota_kayitlar_kind_check;
+alter table public.nota_kayitlar add constraint nota_kayitlar_kind_check check (kind in ('project', 'folder', 'setlist'));
 
 create index if not exists nota_kayitlar_server_at on public.nota_kayitlar (user_id, server_at);
 

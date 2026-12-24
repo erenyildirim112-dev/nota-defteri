@@ -10,7 +10,8 @@ import { emptyBar, newMeasureMeta, note, rest } from '../model/factory';
 import { newId } from '../model/id';
 import { AEU_ACCIDENTALS, aeuInfo, keyAlter, KOMA_SEMITONES } from '../model/pitch';
 import { JUMP_TEXT } from '../render/mei';
-import type { Artic, Bar, Barline, Clef, Dynamic, DurBase, Duration, Jump, MeasureMeta, Meter, MusicEvent, NoteEvent, Pitch, Project, Step, TupletRef } from '../model/types';
+import { keysOf, metersOf, sameKey, sameMeter } from '../model/changes';
+import type { Artic, Bar, Barline, Clef, Dynamic, DurBase, Duration, Grace, Jump, KeySig, MeasureMeta, Meter, MusicEvent, NoteEvent, Ornament, Pitch, Project, Step, TupletRef } from '../model/types';
 import { createProject } from '../model/factory';
 import { layoutOf, staffNames } from '../model/staves';
 
@@ -36,8 +37,32 @@ function harmonyXml(symbol: string): string {
   return `<harmony>${root}<kind text="${esc(c.text)}">${c.kind}</kind>${bass}</harmony>`;
 }
 
-const ARTIC_XML: Record<Exclude<Artic, 'ferm'>, string> = { stacc: 'staccato', ten: 'tenuto', acc: 'accent', marc: 'strong-accent' };
+type PlainArtic = 'stacc' | 'ten' | 'acc' | 'marc';
+const ARTIC_XML: Record<PlainArtic, string> = { stacc: 'staccato', ten: 'tenuto', acc: 'accent', marc: 'strong-accent' };
 const XML_ARTIC: Record<string, Artic> = Object.fromEntries(Object.entries(ARTIC_XML).map(([k, v]) => [v, k as Artic]));
+/** Yaylı teknikleri MusicXML'de <technical> içindedir. */
+const TECH_XML: Record<'down' | 'up' | 'harm', string> = { down: 'down-bow', up: 'up-bow', harm: 'harmonic' };
+const XML_TECH: Record<string, Artic> = Object.fromEntries(Object.entries(TECH_XML).map(([k, v]) => [v, k as Artic]));
+const ORN_XML: Record<Ornament, string> = { tr: 'trill-mark', mord: 'mordent', turn: 'turn' };
+const XML_ORN: Record<string, Ornament> = Object.fromEntries(Object.entries(ORN_XML).map(([k, v]) => [v, k as Ornament]));
+
+function keyXml(k: KeySig): string {
+  return `<key><fifths>${k.fifths}</fifths><mode>${k.mode}</mode></key>`;
+}
+
+function timeXml(m: Meter): string {
+  const additive = m.unit >= 8 && m.groups.length > 1 && new Set(m.groups).size > 1;
+  return `<time><beats>${additive ? m.groups.join('+') : m.count}</beats><beat-type>${m.unit}</beat-type></time>`;
+}
+
+/** İcracı notu MusicXML'de bu işaretle başlayan yazıdır (geri okurken ayırt edilir). */
+const NOTE_MARK = '✎ ';
+
+const tempoXml = (bpm: number) =>
+  `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>`;
+
+const wordsXml = (text: string, staff: string, extra = '') =>
+  `<direction placement="above"><direction-type><words${extra}>${esc(text)}</words></direction-type>${staff}</direction>`;
 const DYN_MARKS = new Set<Dynamic>(['pp', 'p', 'mp', 'mf', 'f', 'ff', 'sfz', 'fp']);
 
 /** Yönlendirmelerin MusicXML <sound> öznitelikleri (çalma için). */
@@ -85,13 +110,15 @@ function pitchXml(pt: Pitch, seen: Map<string, string>, fifths: number): { pitch
 
 /** Bir partinin ölçüleri (partinin bütün porteleri). */
 function measuresXml(p: Project, withTempo = true): string {
-  const m = p.meter;
-  const M = measureTicks(m);
-  const additive = m.unit >= 8 && m.groups.length > 1 && new Set(m.groups).size > 1;
+  const meters = metersOf(p);
+  const keys = keysOf(p);
   const nStaves = p.staves.length;
   const out: string[] = [];
-  const state = p.staves.map(() => ({ tieIn: false, lyricOpen: false }));
+  const state = p.staves.map((st) => st.voices.map(() => ({ tieIn: false, lyricOpen: [false, false, false], glissIn: false })));
   p.measures.forEach((meta, i) => {
+    const m = meters[i];
+    const M = measureTicks(m);
+    const fifths = keys[i].fifths;
     const parts: string[] = [];
     const prevEnding = p.measures[i - 1]?.ending;
     const nextEnding = p.measures[i + 1]?.ending;
@@ -106,26 +133,31 @@ function measuresXml(p: Project, withTempo = true): string {
         )
         .join('');
       parts.push(
-        `<attributes><divisions>${TICKS_PER_QUARTER}</divisions><key><fifths>${p.key.fifths}</fifths><mode>${p.key.mode}</mode></key>` +
-          `<time><beats>${additive ? m.groups.join('+') : m.count}</beats><beat-type>${m.unit}</beat-type></time>` +
+        `<attributes><divisions>${TICKS_PER_QUARTER}</divisions>${keyXml(p.key)}${timeXml(m)}` +
           `${nStaves > 1 ? `<staves>${nStaves}</staves>` : ''}${clefs}</attributes>`,
       );
-      if (withTempo)
-        parts.push(
-          `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${p.tempo}</per-minute></metronome></direction-type><sound tempo="${p.tempo}"/></direction>`,
-        );
+      if (withTempo) parts.push(tempoXml(p.tempo));
+    } else if (meta.key || meta.meter) {
+      parts.push(`<attributes>${meta.key ? keyXml(meta.key) : ''}${meta.meter ? timeXml(meta.meter) : ''}</attributes>`);
     }
+    if (i > 0 && meta.tempo && withTempo) parts.push(tempoXml(meta.tempo));
+    if (meta.rehearsal) parts.push(`<direction placement="above"><direction-type><rehearsal>${esc(meta.rehearsal)}</rehearsal></direction-type></direction>`);
+    if (meta.note && withTempo) parts.push(wordsXml(`${NOTE_MARK}${meta.note}`, '', ' font-style="italic"'));
     if (meta.sign === 'segno') parts.push('<direction placement="above"><direction-type><segno/></direction-type><sound segno="s1"/></direction>');
     if (meta.sign === 'coda') parts.push('<direction placement="above"><direction-type><coda/></direction-type><sound coda="c1"/></direction>');
 
-    p.staves.forEach((st, si) => {
+    let first = true;
+    p.staves.forEach((st, si) => st.voices.forEach((vc, vi) => {
       const S = si + 1;
-      const voiceNo = si * 4 + 1;
+      const voiceNo = si * 4 + 1 + vi;
       const staffTag = nStaves > 1 ? `<staff>${S}</staff>` : '';
       const dirStaff = nStaves > 1 ? `<staff>${S}</staff>` : '';
-      if (si > 0) parts.push(`<backup><duration>${M}</duration></backup>`);
-      const bar = st.voices[0].bars[i] ?? emptyBar(m);
-      const stt = state[si];
+      const bar = vc.bars[i] ?? emptyBar(m);
+      // İkinci ses yalnız içinde nota olan ölçülerde yazılır.
+      if (vi > 0 && !bar.events.some((e) => e.kind === 'note')) return;
+      if (!first) parts.push(`<backup><duration>${M}</duration></backup>`);
+      first = false;
+      const stt = state[si][vi];
       const seen = new Map<string, string>();
       const groups = beamGroups(bar, m);
       const beamOf = new Map<number, string>();
@@ -137,11 +169,16 @@ function measuresXml(p: Project, withTempo = true): string {
         return;
       }
       bar.events.forEach((e, idx) => {
-        if (e.chord && si === 0) parts.push(harmonyXml(e.chord));
+        if (e.chord && si === 0 && vi === 0) parts.push(harmonyXml(e.chord));
         if (e.dyn) {
           const dt = DYN_MARKS.has(e.dyn) ? `<dynamics><${e.dyn}/></dynamics>` : `<words>${e.dyn === 'cresc' ? 'cresc.' : 'dim.'}</words>`;
           parts.push(`<direction placement="below"><direction-type>${dt}</direction-type>${dirStaff}</direction>`);
         }
+        if (e.hairpin) {
+          const w = e.hairpin === 'cresc' ? 'crescendo' : e.hairpin === 'dim' ? 'diminuendo' : 'stop';
+          parts.push(`<direction placement="below"><direction-type><wedge type="${w}"/></direction-type>${dirStaff}</direction>`);
+        }
+        if (e.text) parts.push(wordsXml(e.text, dirStaff));
         const dur = eventTicks(e);
         const type = `<type>${TYPE[e.dur.base]}</type>${'<dot/>'.repeat(e.dur.dots)}`;
         const tm = e.tuplet ? `<time-modification><actual-notes>${e.tuplet.num}</actual-notes><normal-notes>${e.tuplet.numbase}</normal-notes></time-modification>` : '';
@@ -154,8 +191,15 @@ function measuresXml(p: Project, withTempo = true): string {
               ? '<tuplet type="stop"/>'
               : ''
           : '';
-        const arts = (e.artic ?? []).filter((a): a is Exclude<Artic, 'ferm'> => a !== 'ferm').map((a) => `<${ARTIC_XML[a]}/>`).join('');
-        const marks = `${arts ? `<articulations>${arts}</articulations>` : ''}${e.artic?.includes('ferm') ? '<fermata type="upright"/>' : ''}`;
+        const arts = (e.artic ?? []).filter((a): a is PlainArtic => a in ARTIC_XML).map((a) => `<${ARTIC_XML[a]}/>`).join('');
+        const nn = e.kind === 'note' ? e : undefined;
+        const techs =
+          (e.artic ?? []).filter((a): a is 'down' | 'up' | 'harm' => a in TECH_XML).map((a) => `<${TECH_XML[a]}/>`).join('') +
+          (nn?.finger ? `<fingering>${esc(nn.finger)}</fingering>` : '');
+        const orns = (nn?.ornament ? `<${ORN_XML[nn.ornament]}/>` : '') + (nn?.trem ? '<tremolo type="single">3</tremolo>' : '');
+        const marks =
+          `${arts ? `<articulations>${arts}</articulations>` : ''}${techs ? `<technical>${techs}</technical>` : ''}${orns ? `<ornaments>${orns}</ornaments>` : ''}` +
+          `${e.artic?.includes('ferm') ? '<fermata type="upright"/>' : ''}${e.slur ? `<slur type="${e.slur}" number="1"/>` : ''}`;
         const beam = beamOf.has(idx) ? `<beam number="1">${beamOf.get(idx)}</beam>` : '';
         if (e.kind === 'rest') {
           stt.tieIn = false;
@@ -166,17 +210,27 @@ function measuresXml(p: Project, withTempo = true): string {
         const n = e as NoteEvent;
         const ties = `${stt.tieIn ? '<tie type="stop"/>' : ''}${n.tieNext ? '<tie type="start"/>' : ''}`;
         const tied = `${stt.tieIn ? '<tied type="stop"/>' : ''}${n.tieNext ? '<tied type="start"/>' : ''}`;
+        const gl = `${stt.glissIn ? '<glissando type="stop"/>' : ''}${n.gliss ? '<glissando type="start" line-type="solid"/>' : ''}`;
+        stt.glissIn = !!n.gliss;
         let lyric = '';
-        if (n.lyric) {
-          const cont = n.lyric.endsWith('-');
-          const text = cont ? n.lyric.slice(0, -1) : n.lyric;
-          const syl = stt.lyricOpen ? (cont ? 'middle' : 'end') : cont ? 'begin' : 'single';
-          lyric = `<lyric number="1"><syllabic>${syl}</syllabic><text>${esc(text)}</text></lyric>`;
-          stt.lyricOpen = cont;
-        }
+        [n.lyric, ...(n.verses ?? [])].forEach((ly, vn) => {
+          if (!ly) return;
+          const cont = ly.endsWith('-');
+          const text = cont ? ly.slice(0, -1) : ly;
+          const syl = stt.lyricOpen[vn] ? (cont ? 'middle' : 'end') : cont ? 'begin' : 'single';
+          lyric += `<lyric number="${vn + 1}"><syllabic>${syl}</syllabic><text>${esc(text)}</text></lyric>`;
+          stt.lyricOpen[vn] = cont;
+        });
+        for (const g of n.graces ?? [])
+          g.pitches.forEach((pt, k) => {
+            const { pitch, acc } = pitchXml(pt, seen, fifths);
+            parts.push(
+              `<note><grace${g.slash ? ' slash="yes"' : ''}/>${k > 0 ? '<chord/>' : ''}${pitch}<voice>${voiceNo}</voice><type>${g.slash ? 'eighth' : '16th'}</type>${acc}${staffTag}</note>`,
+            );
+          });
         n.pitches.forEach((pt, k) => {
-          const { pitch, acc } = pitchXml(pt, seen, p.key.fifths);
-          const inner = `${tied}${k === 0 ? tupNot + marks : ''}`;
+          const { pitch, acc } = pitchXml(pt, seen, fifths);
+          const inner = `${tied}${k === 0 ? tupNot + marks + gl : ''}`;
           const notations = inner ? `<notations>${inner}</notations>` : '';
           parts.push(
             `<note>${k > 0 ? '<chord/>' : ''}${pitch}<duration>${dur}</duration>${ties}<voice>${voiceNo}</voice>${type}${acc}${tm}${staffTag}${k === 0 ? beam : ''}${notations}${k === 0 ? lyric : ''}</note>`,
@@ -184,7 +238,7 @@ function measuresXml(p: Project, withTempo = true): string {
         });
         stt.tieIn = !!n.tieNext;
       });
-    });
+    }));
     if (meta.jump) {
       parts.push(`<direction placement="above"><direction-type><words font-style="italic" font-weight="bold">${JUMP_TEXT[meta.jump]}</words></direction-type><sound ${JUMP_SOUND[meta.jump]}/></direction>`);
     }
@@ -268,10 +322,21 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
   const metas: MeasureMeta[] = [];
   /** barsByStaff[porte][ölçü] */
   const barsByStaff: Bar[][] = [[], []];
+  /** İkinci sesler (porte başına). */
+  const second: Bar[][] = [[], []];
   let pendingChord: string | undefined;
   const pendingDyn: (Dynamic | undefined)[] = [];
-  const firstVoice = new Map<number, string>();
+  const pendingHairpin: (MusicEvent['hairpin'] | undefined)[] = [];
+  const pendingText: (string | undefined)[] = [];
+  const pendingGraces: Grace[][] = [[], []];
+  /** Porte başına seslerin sırası (MusicXML ses numarası → 0 / 1). En çok iki ses alınır. */
+  const voicesOf = new Map<number, string[]>();
   const tuplets: (TupletRef | undefined)[] = [];
+  let curMeter: Meter | null = null;
+  let curKey: KeySig | null = null;
+  let curTempo: number | null = null;
+  const meterOfBar: Meter[] = [];
+  let dropped = false;
   let openEnding: number | undefined;
   const jumpByText = new Map(Object.entries(JUMP_TEXT).map(([k, v]) => [v.toLowerCase(), k as Jump]));
   const aeuBySmufl = new Map(AEU_ACCIDENTALS.map((a) => [a.smufl, a.aeu]));
@@ -280,16 +345,23 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
   kids(parts[0], 'measure').forEach((mEl, mi) => {
     const meta = newMeasureMeta();
     if (openEnding) meta.ending = openEnding;
-    const events: MusicEvent[][] = [[], []];
+    const events: MusicEvent[][][] = [
+      [[], []],
+      [[], []],
+    ];
     for (const el of Array.from(mEl.childNodes).filter((n): n is El => n.nodeType === 1)) {
       switch (el.nodeName) {
         case 'attributes': {
           const d = txt(el, 'divisions');
           if (d) divisions = Number(d);
           const key = kid(el, 'key');
-          if (key && mi === 0) {
-            fifths = Number(txt(key, 'fifths') ?? 0);
-            mode = txt(key, 'mode') === 'minor' ? 'minor' : 'major';
+          if (key) {
+            const k: KeySig = { fifths: Number(txt(key, 'fifths') ?? 0), mode: txt(key, 'mode') === 'minor' ? 'minor' : 'major' };
+            if (mi === 0) {
+              fifths = k.fifths;
+              mode = k.mode;
+            } else if (curKey && !sameKey(k, curKey)) meta.key = k;
+            curKey = k;
           }
           const time = kid(el, 'time');
           if (time) {
@@ -303,7 +375,8 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
               groups: groups.length > 1 ? groups : unit >= 8 && count % 3 === 0 ? Array(count / 3).fill(3) : Array(count).fill(1),
             };
             if (mi === 0) meter = next;
-            else if (next.count !== meter.count || next.unit !== meter.unit) warnings.push(`${mi + 1}. ölçüde usul değişimi var; henüz desteklenmiyor.`);
+            else if (curMeter && !sameMeter(next, curMeter)) meta.meter = next;
+            curMeter = next;
           }
           const st = txt(el, 'staves');
           if (st && mi === 0) {
@@ -320,20 +393,34 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
         }
         case 'direction': {
           const s0 = kid(el, 'sound');
-          if (s0?.getAttribute('tempo') && mi === 0) tempo = Math.round(Number(s0.getAttribute('tempo')));
+          if (s0?.getAttribute('tempo')) {
+            const t = Math.round(Number(s0.getAttribute('tempo')));
+            if (t > 0) {
+              if (mi === 0) tempo = t;
+              else if (t !== curTempo) meta.tempo = t;
+              curTempo = t;
+            }
+          }
           const si = staffOfEl(el);
           for (const dt of kids(el, 'direction-type')) {
             if (kid(dt, 'segno')) meta.sign = 'segno';
             if (kid(dt, 'coda')) meta.sign = 'coda';
+            const reh = txt(dt, 'rehearsal');
+            if (reh) meta.rehearsal = reh;
+            const wedge = kid(dt, 'wedge')?.getAttribute('type');
+            if (wedge) pendingHairpin[si] = wedge === 'crescendo' ? 'cresc' : wedge === 'diminuendo' ? 'dim' : 'stop';
             const dyn = kid(dt, 'dynamics');
             const first = dyn ? Array.from(dyn.childNodes).find((n): n is El => n.nodeType === 1) : undefined;
             if (first && DYN_MARKS.has(first.nodeName as Dynamic)) pendingDyn[si] = first.nodeName as Dynamic;
-            const words = txt(dt, 'words')?.toLowerCase();
-            if (words) {
+            const raw = txt(dt, 'words');
+            const words = raw?.toLowerCase();
+            if (raw && words) {
               const j = jumpByText.get(words);
-              if (j) meta.jump = j;
-              else if (words.startsWith('cresc')) pendingDyn[si] = 'cresc';
-              else if (words.startsWith('dim') || words.startsWith('decresc')) pendingDyn[si] = 'dim';
+              if (raw.startsWith(NOTE_MARK.trim())) meta.note = raw.slice(NOTE_MARK.trim().length).trim();
+              else if (j) meta.jump = j;
+              else if (words === 'cresc.' || words === 'cresc') pendingDyn[si] = 'cresc';
+              else if (words === 'dim.' || words === 'dim' || words.startsWith('decresc')) pendingDyn[si] = 'dim';
+              else pendingText[si] = pendingText[si] ? `${pendingText[si]} ${raw}` : raw;
             }
           }
           if (!meta.jump && s0) {
@@ -380,14 +467,21 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
           break;
         }
         case 'note': {
-          if (kid(el, 'grace') || kid(el, 'cue')) break;
+          if (kid(el, 'cue')) break;
           const si = staffOfEl(el);
           if (si >= nStaves) break;
           const voice = txt(el, 'voice') ?? '1';
-          if (!firstVoice.has(si)) firstVoice.set(si, voice);
-          if (firstVoice.get(si) !== voice) break; // porte başına tek ses
-          const evs = events[si];
+          const vs = voicesOf.get(si) ?? [];
+          if (!vs.includes(voice)) vs.push(voice);
+          voicesOf.set(si, vs);
+          const vi = vs.indexOf(voice);
+          if (vi > 1) {
+            dropped = true;
+            break; // porte başına en çok iki ses
+          }
+          const evs = events[si][vi];
           const isChord = !!kid(el, 'chord');
+          const graceEl = kid(el, 'grace');
           const pitchEl = kid(el, 'pitch');
           let pitch: Pitch | null = null;
           if (pitchEl) {
@@ -404,6 +498,13 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
               pitch = { step, octave, alter: 0, aeu: best.aeu };
             } else pitch = { step, octave, alter: Math.round(alterRaw) };
           }
+          if (graceEl) {
+            if (!pitch || vi > 0) break;
+            const gs = pendingGraces[si];
+            if (isChord && gs.length) gs[gs.length - 1].pitches.push(pitch);
+            else gs.push({ pitches: [pitch], ...(graceEl.getAttribute('slash') === 'yes' ? { slash: true } : {}) });
+            break;
+          }
           if (isChord && pitch) {
             const prev = evs[evs.length - 1];
             if (prev?.kind === 'note') prev.pitches.push(pitch);
@@ -417,7 +518,7 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
           let dur: Duration = typeName && BASE[typeName] ? { base: BASE[typeName], dots } : ticksToDuration(ticks);
           // Tam ölçü esi: süreyi usule göre böl.
           if (restEl?.getAttribute('measure') === 'yes' || (restEl && !typeName)) {
-            evs.push(...emptyBar(meter).events);
+            evs.push(...emptyBar(curMeter ?? meter).events);
             break;
           }
           const tmEl = kid(el, 'time-modification');
@@ -433,32 +534,66 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
           } else tuplets[si] = undefined;
           if (!typeName && tuplet) dur = ticksToDuration((ticks * tuplet.num) / tuplet.numbase);
           const artic: Artic[] = [];
+          const extra: Partial<NoteEvent> = {};
+          let slur: MusicEvent['slur'];
           if (notations) {
             for (const a of kids(notations, 'articulations')) for (const x of Array.from(a.childNodes)) if (XML_ARTIC[x.nodeName]) artic.push(XML_ARTIC[x.nodeName]);
+            for (const t of kids(notations, 'technical'))
+              for (const x of Array.from(t.childNodes)) {
+                if (XML_TECH[x.nodeName]) artic.push(XML_TECH[x.nodeName]);
+                if (x.nodeName === 'fingering' && x.textContent?.trim()) extra.finger = x.textContent.trim();
+              }
+            for (const o of kids(notations, 'ornaments'))
+              for (const x of Array.from(o.childNodes)) {
+                if (XML_ORN[x.nodeName]) extra.ornament = XML_ORN[x.nodeName];
+                if (x.nodeName === 'tremolo' && (x as El).getAttribute('type') !== 'start' && (x as El).getAttribute('type') !== 'stop') extra.trem = true;
+              }
             if (kid(notations, 'fermata')) artic.push('ferm');
+            const sl = kids(notations, 'slur').map((x) => x.getAttribute('type'));
+            if (sl.includes('start')) slur = 'start';
+            else if (sl.includes('stop')) slur = 'stop';
+            if ([...kids(notations, 'glissando'), ...kids(notations, 'slide')].some((x) => x.getAttribute('type') === 'start')) extra.gliss = true;
           }
           const common = {
             ...(tuplet ? { tuplet } : {}),
-            ...(pendingChord && si === 0 ? { chord: pendingChord } : {}),
+            ...(pendingChord && si === 0 && vi === 0 ? { chord: pendingChord } : {}),
             ...(artic.length ? { artic } : {}),
             ...(pendingDyn[si] ? { dyn: pendingDyn[si] } : {}),
+            ...(pendingHairpin[si] ? { hairpin: pendingHairpin[si] } : {}),
+            ...(pendingText[si] ? { text: pendingText[si] } : {}),
+            ...(slur ? { slur } : {}),
           };
           if (restEl || !pitch) {
             evs.push(rest(dur, common));
           } else {
             const tieStart = kids(el, 'tie').some((t) => t.getAttribute('type') === 'start');
-            const lyEl = kid(el, 'lyric');
-            let lyric: string | undefined;
-            if (lyEl) {
+            const lyrics: string[] = [];
+            for (const lyEl of kids(el, 'lyric')) {
+              const num = Math.max(1, Number.parseInt(lyEl.getAttribute('number') ?? '1', 10) || 1);
+              if (num > 4) continue;
               const syl = txt(lyEl, 'syllabic') ?? 'single';
               const text = kids(lyEl, 'text').map((t) => t.textContent ?? '').join('');
-              lyric = syl === 'begin' || syl === 'middle' ? `${text}-` : text;
+              lyrics[num - 1] = syl === 'begin' || syl === 'middle' ? `${text}-` : text;
             }
-            evs.push(note(pitch, dur, { ...common, ...(tieStart ? { tieNext: true } : {}), ...(lyric !== undefined ? { lyric } : {}) }));
+            const [lyric, ...verses] = Array.from(lyrics, (x) => x ?? '');
+            const graces = vi === 0 && pendingGraces[si].length ? pendingGraces[si] : undefined;
+            pendingGraces[si] = [];
+            evs.push(
+              note(pitch, dur, {
+                ...common,
+                ...extra,
+                ...(tieStart ? { tieNext: true } : {}),
+                ...(lyric ? { lyric } : {}),
+                ...(verses.some(Boolean) ? { verses } : {}),
+                ...(graces ? { graces } : {}),
+              }),
+            );
           }
           if (tupEls.some((t) => t.getAttribute('type') === 'stop')) tuplets[si] = undefined;
-          if (si === 0) pendingChord = undefined;
+          if (si === 0 && vi === 0) pendingChord = undefined;
           pendingDyn[si] = undefined;
+          pendingHairpin[si] = undefined;
+          pendingText[si] = undefined;
           break;
         }
         default:
@@ -466,20 +601,27 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
       }
     }
     metas.push(meta);
-    barsByStaff[0].push({ events: events[0] });
-    barsByStaff[1].push({ events: events[1] });
+    meterOfBar.push(curMeter ?? meter);
+    barsByStaff[0].push({ events: events[0][0] });
+    barsByStaff[1].push({ events: events[1][0] });
+    second[0].push({ events: events[0][1] });
+    second[1].push({ events: events[1][1] });
   });
+  if (dropped) warnings.push('Bir portede ikiden çok ses vardı; ilk iki ses alındı.');
 
   // Ölçü süresi denetimi: eksik kalan esle tamamlanır, fazlası bildirilir.
-  const M = measureTicks(meter);
   const fixed = new Set<number>();
-  barsByStaff.slice(0, nStaves).forEach((bars) =>
+  const fill = (bars: Bar[], report: boolean) =>
     bars.forEach((b, i) => {
+      const m = meterOfBar[i] ?? meter;
+      const M = measureTicks(m);
       const t = b.events.reduce((a, e) => a + eventTicks(e), 0);
-      if (t !== M) fixed.add(i + 1);
-      if (t < M) for (const d of splitInMeasure(meter, t, M - t)) b.events.push(rest(d));
-    }),
-  );
+      if (t !== M && report) fixed.add(i + 1);
+      if (t < M) for (const d of splitInMeasure(m, t, M - t)) b.events.push(rest(d));
+    });
+  barsByStaff.slice(0, nStaves).forEach((bars) => fill(bars, true));
+  const hasSecond = second.map((bars) => bars.some((b) => b.events.some((e) => e.kind === 'note')));
+  second.slice(0, nStaves).forEach((bars, si) => hasSecond[si] && fill(bars, false));
   const fixedBars = [...fixed].sort((a, b) => a - b);
   if (fixedBars.length) warnings.push(`Süresi tutmayan ölçüler: ${fixedBars.join(', ')}`);
 
@@ -488,7 +630,10 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
   const staves = Array.from({ length: nStaves }, (_, si) => ({
     id: newId('s'),
     clef: clefs[si] ?? (si === 0 ? 'G' : 'F'),
-    voices: [{ id: newId('v'), bars: barsByStaff[si].length ? barsByStaff[si] : p.staves[0].voices[0].bars }],
+    voices: [
+      { id: newId('v'), bars: barsByStaff[si].length ? barsByStaff[si] : p.staves[0].voices[0].bars },
+      ...(hasSecond[si] ? [{ id: newId('v'), bars: second[si] }] : []),
+    ],
   }));
   return {
     project: { ...p, key: { fifths, mode }, tempo, measures: metas.length ? metas : p.measures, staves },

@@ -2,6 +2,7 @@
  * Porte düzeni: tek porte (ezgi), piyano (sağ el Sol anahtarı + sol el Fa anahtarı, akolat) ya da
  * topluluk (adlandırılmış partiler, köşeli ayraç: yaylı dörtlüsü, koro… — sesten nota üretir).
  */
+import { metersOf } from './changes';
 import { emptyBar } from './factory';
 import { newId } from './id';
 import type { Project } from './types';
@@ -30,7 +31,7 @@ export function setLayout(p: Project, layout: Layout): Project {
     ...p,
     staves: [
       { ...p.staves[0], clef: 'G' },
-      { id: newId('s'), clef: 'F', voices: [{ id: newId('v'), bars: p.measures.map(() => emptyBar(p.meter)) }] },
+      { id: newId('s'), clef: 'F', voices: [{ id: newId('v'), bars: metersOf(p).map((m) => emptyBar(m)) }] },
     ],
   };
 }

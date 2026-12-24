@@ -89,10 +89,12 @@ export function barIsFull(bar: Bar, meter: Meter): boolean {
 /** Tüm ölçülerin dolu olup olmadığını denetler; tutmayanların sıra numaralarını (1'den) döndürür. */
 export function invalidBars(project: Project): number[] {
   const bad = new Set<number>();
+  let m = project.meter;
+  const meters = project.measures.map((x) => (m = x.meter ?? m));
   for (const s of project.staves)
     for (const v of s.voices)
       v.bars.forEach((b, i) => {
-        if (!barIsFull(b, project.meter)) bad.add(i + 1);
+        if (!barIsFull(b, meters[i] ?? m)) bad.add(i + 1);
       });
   return [...bad].sort((a, b) => a - b);
 }

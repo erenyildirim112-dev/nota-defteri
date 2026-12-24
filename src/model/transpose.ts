@@ -70,21 +70,32 @@ export function transposeChord(symbol: string, semitones: number, shift: number)
   return bass !== undefined && ROOT_RE.test(bass) ? `${one(main)}/${one(bass)}` : one(symbol);
 }
 
-/** Bütün eseri transpoze eder (perde, ton, akorlar). Yazımda aşırı değiştirici (𝄪/𝄫) çıkarsa eşsesle sadeleştirir. */
+/** Bütün eseri transpoze eder (perde, ton ve ton değişimleri, akorlar). Yazımda aşırı değiştirici (𝄪/𝄫) çıkarsa eşsesle sadeleştirir. */
 export function transposeProject(p: Project, semitones: number): Project {
   if (semitones === 0) return p;
   const key = transposeKey(p.key, semitones);
-  const shift = stepShift(p.key, key, semitones);
-  const tp = (x: Pitch) => simplify(transposePitch(x, semitones, shift), key.fifths);
-  const te = (e: MusicEvent): MusicEvent => {
+  // Her ölçü kendi bölgesinin tonuna göre yazılır.
+  let from = p.key;
+  let to = key;
+  const regions = p.measures.map((m) => {
+    if (m.key) {
+      from = m.key;
+      to = transposeKey(m.key, semitones);
+    }
+    return { to, shift: stepShift(from, to, semitones) };
+  });
+  const te = (e: MusicEvent, bi: number): MusicEvent => {
+    const { to: k, shift } = regions[bi] ?? { to: key, shift: stepShift(p.key, key, semitones) };
     const chord = e.chord ? transposeChord(e.chord, semitones, shift) : undefined;
-    if (e.kind === 'rest') return chord ? { ...e, chord } : e;
-    return { ...e, pitches: e.pitches.map(tp), ...(chord ? { chord } : {}) };
+    const tp = (x: Pitch) => simplify(transposePitch(x, semitones, shift), k.fifths);
+    const base = e.kind === 'rest' ? e : { ...e, pitches: e.pitches.map(tp), ...(e.graces ? { graces: e.graces.map((g) => ({ ...g, pitches: g.pitches.map(tp) })) } : {}) };
+    return chord ? { ...base, chord } : base;
   };
   return {
     ...p,
     key,
-    staves: p.staves.map((s) => ({ ...s, voices: s.voices.map((v) => ({ ...v, bars: v.bars.map((b) => ({ events: b.events.map(te) })) })) })),
+    measures: p.measures.map((m) => (m.key ? { ...m, key: transposeKey(m.key, semitones) } : m)),
+    staves: p.staves.map((s) => ({ ...s, voices: s.voices.map((v) => ({ ...v, bars: v.bars.map((b, bi) => ({ events: b.events.map((e) => te(e, bi)) })) })) })),
   };
 }
 

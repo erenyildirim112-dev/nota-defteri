@@ -1,12 +1,12 @@
 import { newId } from '../model/id';
-import type { Folder, Project } from '../model/types';
+import type { Folder, Project, Setlist } from '../model/types';
 import type { Repository } from '../storage/db';
 
 /** Bulutta tutulan tek kayıt. `data: null` = kalıcı silinmiş (iz). */
 export interface SyncRecord {
-  kind: 'project' | 'folder';
+  kind: 'project' | 'folder' | 'setlist';
   id: string;
-  data: Project | Folder | null;
+  data: Project | Folder | Setlist | null;
   /** İstemci saatiyle son değişiklik (ms) — son yazan kazanır. */
   updatedAt: number;
 }
@@ -60,6 +60,7 @@ export class SyncEngine {
 
   private async run(): Promise<SyncReport> {
     const db = this.repo.db;
+    const table = (kind: SyncRecord['kind']) => (kind === 'project' ? db.projects : kind === 'folder' ? db.folders : db.setlists);
     const known: Record<string, number> = { ...((await this.repo.getMeta<Record<string, number>>(KNOWN)) ?? {}) };
     const report: SyncReport = { pulled: 0, pushed: 0, conflicts: [], changedIds: [] };
 
@@ -69,7 +70,8 @@ export class SyncEngine {
       const page = await this.remote.pull(cursor);
       for (const r of page.records) {
         const k = keyOf(r.kind, r.id);
-        const local = r.kind === 'project' ? await db.projects.get(r.id) : await db.folders.get(r.id);
+        if (r.kind !== 'project' && r.kind !== 'folder' && r.kind !== 'setlist') continue; // yeni sürümün bilinmeyen kaydı
+        const local = (await table(r.kind).get(r.id)) as { updatedAt?: number } | undefined;
         const base = known[k];
         if (local && local.updatedAt === r.updatedAt) {
           known[k] = r.updatedAt;
@@ -91,11 +93,10 @@ export class SyncEngine {
         } else if (!remoteNewer) {
           continue;
         }
-        if (r.data === null) {
-          if (r.kind === 'project') await db.projects.delete(r.id);
-          else await db.folders.delete(r.id);
-        } else if (r.kind === 'project') await db.projects.put(r.data as Project);
-        else await db.folders.put(r.data as Folder);
+        if (r.data === null) await table(r.kind).delete(r.id);
+        else if (r.kind === 'project') await db.projects.put(r.data as Project);
+        else if (r.kind === 'folder') await db.folders.put(r.data as Folder);
+        else await db.setlists.put(r.data as Setlist);
         known[k] = r.updatedAt;
         report.pulled++;
         if (r.kind === 'project') report.changedIds.push(r.id);
@@ -114,6 +115,9 @@ export class SyncEngine {
       if (f.system) continue; // her cihazda zaten var
       const u = f.updatedAt ?? 0;
       if (known[keyOf('folder', f.id)] !== u) out.push({ kind: 'folder', id: f.id, data: f, updatedAt: u });
+    }
+    for (const sl of await db.setlists.toArray()) {
+      if (known[keyOf('setlist', sl.id)] !== sl.updatedAt) out.push({ kind: 'setlist', id: sl.id, data: sl, updatedAt: sl.updatedAt });
     }
     const purged = (await this.repo.getMeta<Record<string, number>>(PURGED)) ?? {};
     for (const [id, at] of Object.entries(purged)) out.push({ kind: 'project', id, data: null, updatedAt: at });

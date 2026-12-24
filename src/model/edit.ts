@@ -6,10 +6,12 @@
  * - Ölçü sonunu aşan nota bağla bölünür ve sonraki ölçüye taşar (gerekirse ölçü eklenir).
  * - Ardışık esler usule uygun değerlere yeniden bölünür; anlamını yitiren bağlar kaldırılır.
  */
+import { meterAt } from './changes';
 import { durationTicks, eventTicks, measureTicks, splitInMeasure } from './duration';
 import { emptyBar, newMeasureMeta, note, rest } from './factory';
 import { newId } from './id';
-import type { Artic, Bar, Barline, Duration, Dynamic, MeasureMeta, Meter, MusicEvent, NoteEvent, Pitch, Project, Voice } from './types';
+import { stepPitch } from './pitch';
+import type { Artic, Bar, Barline, Duration, Dynamic, MeasureMeta, Meter, MusicEvent, NoteEvent, Ornament, Pitch, Project, Voice } from './types';
 
 export interface Pos {
   bar: number;
@@ -194,7 +196,8 @@ function ensureMeasures(p: Project, count: number): Project {
   const q = { ...p, measures };
   return withAllBars(q, (bars) => {
     const nb = [...bars];
-    while (nb.length < count) nb.push(emptyBar(p.meter));
+    const last = meterAt(p, p.measures.length - 1);
+    while (nb.length < count) nb.push(emptyBar(last));
     return nb;
   });
 }
@@ -203,7 +206,7 @@ function ensureMeasures(p: Project, count: number): Project {
  * Konuma nota/es yazar (üzerine yazma). Dönen `next`, yazılanın bittiği konumdur (imleç oraya ilerler).
  */
 export function writeAt(p: Project, pos: Pos, spec: WriteSpec): { project: Project; next: Pos } {
-  const M = measureTicks(p.meter);
+  let M = measureTicks(meterAt(p, pos.bar));
   const st = staffOf(pos);
   let remaining = eventTicks({ dur: spec.dur });
   let bar = pos.bar;
@@ -212,8 +215,10 @@ export function writeAt(p: Project, pos: Pos, spec: WriteSpec): { project: Proje
   let first = true;
   while (remaining > 0) {
     q = ensureMeasures(q, bar + 1);
+    const meter = meterAt(q, bar);
+    M = measureTicks(meter);
     const take = Math.min(remaining, M - t);
-    const durs = take === remaining && first && eventTicks({ dur: spec.dur }) === take ? [spec.dur] : splitInMeasure(p.meter, t, take);
+    const durs = take === remaining && first && eventTicks({ dur: spec.dur }) === take ? [spec.dur] : splitInMeasure(meter, t, take);
     const last = take === remaining;
     const evs: MusicEvent[] =
       spec.kind === 'note'
@@ -221,7 +226,7 @@ export function writeAt(p: Project, pos: Pos, spec: WriteSpec): { project: Proje
         : durs.map((d) => rest(d));
     const bi = bar;
     const tt = t;
-    q = withBars(q, st, (bars) => bars.map((b, i) => (i === bi ? replaceSpan(b, q.meter, tt, take, evs) : b)));
+    q = withBars(q, st, (bars) => bars.map((b, i) => (i === bi ? replaceSpan(b, meter, tt, take, evs) : b)));
     remaining -= take;
     first = false;
     t += take;
@@ -262,15 +267,149 @@ export function changeDuration(p: Project, pos: Pos, dur: Duration): Project {
   if (!hit || hit.e.tuplet) return p; // triole içindeki notanın süresi değişmez
   const e = hit.e;
   const cleared = withBars(p, staffOf(pos), (bars) =>
-    bars.map((b, i) => (i === pos.bar ? replaceSpan(b, p.meter, pos.tick, eventTicks(e), [rest(e.dur)]) : b)),
+    bars.map((b, i) => (i === pos.bar ? replaceSpan(b, meterAt(p, pos.bar), pos.tick, eventTicks(e), [rest(e.dur)]) : b)),
   );
   const spec: WriteSpec =
     e.kind === 'note' ? { kind: 'note', pitches: e.pitches, dur, extra: { chord: e.chord, lyric: e.lyric } } : { kind: 'rest', dur };
   const r = writeAt(cleared, pos, spec).project;
-  // Artikülasyon ve dinamik yeni olayda kalsın.
-  if (!e.artic && !e.dyn) return r;
+  // İşaretler (artikülasyon, dinamik, legato, süsleme…) yeni olayda kalsın.
+  const keep = Object.fromEntries(MARK_FIELDS.filter((k) => (e as unknown as Record<string, unknown>)[k] !== undefined).map((k) => [k, (e as unknown as Record<string, unknown>)[k]]));
+  if (!Object.keys(keep).length) return r;
   const h = getEvent(r, pos);
-  return h ? updateEvent(r, staffOf(pos), pos.bar, h.idx, (x) => ({ ...x, ...(e.artic ? { artic: e.artic } : {}), ...(e.dyn ? { dyn: e.dyn } : {}) })) : r;
+  if (!h) return r;
+  return updateEvent(r, staffOf(pos), pos.bar, h.idx, (x) => {
+    const y = { ...x, ...keep } as MusicEvent;
+    // Eye taşınmayan nota işaretleri.
+    if (y.kind === 'rest') for (const k of NOTE_ONLY) delete (y as unknown as Record<string, unknown>)[k];
+    return y;
+  });
+}
+
+/** Süre değişince olayda kalan işaretler. */
+const MARK_FIELDS = ['artic', 'dyn', 'slur', 'hairpin', 'text', 'ornament', 'trem', 'gliss', 'finger', 'graces', 'verses'] as const;
+const NOTE_ONLY = ['ornament', 'trem', 'gliss', 'finger', 'graces', 'verses'] as const;
+
+/** Konumdaki olayı dönüştürür (olay yoksa eser aynen döner). */
+export function updateAt(p: Project, pos: Pos, fn: (e: MusicEvent) => MusicEvent): Project {
+  const hit = getEvent(p, pos);
+  if (!hit) return p;
+  return updateEvent(p, staffOf(pos), pos.bar, hit.idx, fn);
+}
+
+/** Alanı koyar; aynı değer ya da undefined verilirse kaldırır. */
+function toggleField<T extends MusicEvent, K extends keyof T>(e: T, k: K, v: T[K] | undefined): T {
+  const same = JSON.stringify(e[k]) === JSON.stringify(v);
+  const r = { ...e };
+  if (v === undefined || same) delete r[k];
+  else r[k] = v;
+  return r;
+}
+
+/**
+ * Legato bağı: notada bağ işareti varsa kaldırır. Yoksa öncesinde açık kalmış bir bağ varsa onu
+ * burada bitirir, yoksa buradan başlatır.
+ */
+export function toggleSlur(p: Project, pos: Pos): Project {
+  const hit = getEvent(p, pos);
+  if (!hit) return p;
+  if (hit.e.slur) return updateAt(p, pos, (e) => toggleField(e, 'slur', undefined));
+  const bars = voiceOf(p, staffOf(pos)).bars;
+  let open = false;
+  outer: for (let b = pos.bar; b >= 0; b--) {
+    const evs = bars[b]?.events ?? [];
+    const upto = b === pos.bar ? hit.idx - 1 : evs.length - 1;
+    for (let i = upto; i >= 0; i--) {
+      if (evs[i].slur === 'stop') break outer;
+      if (evs[i].slur === 'start') {
+        open = true;
+        break outer;
+      }
+    }
+  }
+  return updateAt(p, pos, (e) => ({ ...e, slur: open ? 'stop' : 'start' }));
+}
+
+export function setHairpin(p: Project, pos: Pos, v: 'cresc' | 'dim' | 'stop'): Project {
+  return updateAt(p, pos, (e) => toggleField(e, 'hairpin', v));
+}
+
+/** Olayın üstüne yazı (pizz., dolce…); aynısı kaldırır. */
+export function setEventText(p: Project, pos: Pos, text: string): Project {
+  const t = text.trim();
+  return updateAt(p, pos, (e) => toggleField(e, 'text', t || undefined));
+}
+
+const noteOnly = (fn: (e: NoteEvent) => NoteEvent) => (e: MusicEvent) => (e.kind === 'note' ? fn(e) : e);
+
+export function setOrnament(p: Project, pos: Pos, o: Ornament): Project {
+  return updateAt(p, pos, noteOnly((e) => toggleField(e, 'ornament', o)));
+}
+
+export function toggleTrem(p: Project, pos: Pos): Project {
+  return updateAt(p, pos, noteOnly((e) => toggleField(e, 'trem', e.trem ? undefined : true)));
+}
+
+export function toggleGliss(p: Project, pos: Pos): Project {
+  return updateAt(p, pos, noteOnly((e) => toggleField(e, 'gliss', e.gliss ? undefined : true)));
+}
+
+export function setFinger(p: Project, pos: Pos, f: string): Project {
+  return updateAt(p, pos, noteOnly((e) => toggleField(e, 'finger', f)));
+}
+
+/**
+ * Süsleme notası: en üst perdenin bir basamak üstü (dir 1) ya da altı (−1), çarpma (slash) ya da appoggiatura.
+ * Aynısı yeniden verilirse kaldırılır.
+ */
+export function toggleGrace(p: Project, pos: Pos, dir: 1 | -1, slash: boolean, fifths = p.key.fifths): Project {
+  return updateAt(
+    p,
+    pos,
+    noteOnly((e) => {
+      const top = e.pitches[e.pitches.length - 1];
+      const g = { pitches: [stepPitch(top, dir, fifths)], ...(slash ? { slash: true } : {}) };
+      return toggleField(e, 'graces', [g]);
+    }),
+  );
+}
+
+/** Söz: kıta 1 `lyric`, sonrakiler `verses`. */
+export function setVerse(p: Project, pos: Pos, verse: number, value: string): Project {
+  if (verse <= 1) return setText(p, pos, 'lyric', value);
+  return updateAt(
+    p,
+    pos,
+    noteOnly((e) => {
+      const vs = [...(e.verses ?? [])];
+      while (vs.length < verse - 1) vs.push('');
+      vs[verse - 2] = value.trim() ? value : '';
+      while (vs.length && !vs[vs.length - 1]) vs.pop();
+      const r: NoteEvent = { ...e, verses: vs };
+      if (!vs.length) delete r.verses;
+      return r;
+    }),
+  );
+}
+
+/** Ölçünün prova işareti / icracı notu (boş: kaldır). */
+export function setMeasureText(p: Project, bar: number, field: 'rehearsal' | 'note', value: string | undefined): Project {
+  const v = value?.trim() || undefined;
+  return {
+    ...p,
+    measures: p.measures.map((m, i) => {
+      if (i !== bar) return m;
+      const r = { ...m, [field]: v };
+      if (v === undefined) delete r[field];
+      return r;
+    }),
+  };
+}
+
+/** Sonraki prova harfi: A, B, C… (eserdeki son harfin bir sonrakisi). */
+export function nextRehearsal(p: Project, bar: number): string {
+  const used = p.measures.slice(0, bar).map((m) => m.rehearsal).filter((x): x is string => !!x && /^[A-Z]$/.test(x));
+  const last = used[used.length - 1];
+  return last ? String.fromCharCode(Math.min(90, last.charCodeAt(0) + 1)) : 'A';
 }
 
 /** Notayı aynı süreli ese çevirir (sil). */
@@ -283,7 +422,7 @@ export function toRest(p: Project, pos: Pos): Project {
   return fixTies(
     withBars(p, staffOf(pos), (bars) =>
       bars.map((b, i) =>
-        i === pos.bar ? replaceSpan(b, p.meter, pos.tick, eventTicks(e), [rest(e.dur, e.chord ? { chord: e.chord } : {})]) : b,
+        i === pos.bar ? replaceSpan(b, meterAt(p, pos.bar), pos.tick, eventTicks(e), [rest(e.dur, e.chord ? { chord: e.chord } : {})]) : b,
       ),
     ),
   );
@@ -360,7 +499,8 @@ export function setKoma(p: Project, pos: Pos, aeu: number): Project {
  */
 export function writeTuplet(p: Project, pos: Pos, spec: WriteSpec, num = 3, numbase = 2): { project: Project; next: Pos } | null {
   const st = staffOf(pos);
-  const M = measureTicks(p.meter);
+  const meter = meterAt(p, pos.bar);
+  const M = measureTicks(meter);
   const bar = voiceOf(p, st).bars[pos.bar];
   if (!bar) return null;
   const ps = placed(bar);
@@ -382,7 +522,7 @@ export function writeTuplet(p: Project, pos: Pos, spec: WriteSpec, num = 3, numb
     if (pos.tick + span > M) return null;
     const tuplet = { id: newId('t'), num, numbase };
     const evs: MusicEvent[] = [make(dur, tuplet), ...Array.from({ length: num - 1 }, () => rest(dur, { tuplet }))];
-    q = withBars(p, st, (bars) => bars.map((b, i) => (i === pos.bar ? replaceSpan(b, p.meter, pos.tick, span, evs) : b)));
+    q = withBars(p, st, (bars) => bars.map((b, i) => (i === pos.bar ? replaceSpan(b, meter, pos.tick, span, evs) : b)));
     const end = pos.tick + span / num;
     next = at(pos, pos.bar, end);
   }
@@ -403,7 +543,7 @@ export function insertMeasure(p: Project, after: number): Project {
   const q = { ...p, measures };
   return withAllBars(q, (bars) => {
     const nb = [...bars];
-    nb.splice(at, 0, emptyBar(p.meter));
+    nb.splice(at, 0, emptyBar(meterAt(p, Math.max(0, after))));
     return nb;
   });
 }

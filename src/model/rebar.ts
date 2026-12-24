@@ -108,9 +108,9 @@ function durationOf(dur: MusicEvent['dur']): number {
  * "Ölçüle": tüm eseri verilen usule göre yeniden ölçülere böler. Ölçüyü aşan notalar bağla bölünür,
  * boşluklar eslerle doldurulur. Ölçü sayısı içeriğe göre artar; en az eski ölçü sayısı kadar ölçü kalır.
  */
-export function rebar(project: Project, meter: Meter): Project {
+export function rebar(project: Project, meter: Meter, opts: { minCount?: number } = {}): Project {
   const laid = project.staves.map((s) => s.voices.map((v) => layout(flatten(v), meter)));
-  const count = Math.max(project.measures.length, ...laid.flat().map((b) => b.length), 1);
+  const count = Math.max(opts.minCount ?? project.measures.length, ...laid.flat().map((b) => b.length), 1);
   const lastWasEnd = project.measures[project.measures.length - 1]?.right === 'end';
   const measures: MeasureMeta[] = Array.from({ length: count }, (_, i) => {
     const old = project.measures[i];

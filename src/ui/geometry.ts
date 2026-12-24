@@ -2,6 +2,7 @@
  * Verovio SVG'si ile model arasında konum eşlemesi (ekran koordinatları).
  * Verovio, MEI'deki xml:id'leri SVG öğelerine id olarak taşır: ölçü = MeasureMeta.id, nota/es = olay id'si.
  */
+import { keyAt } from '../model/changes';
 import { eventTicks } from '../model/duration';
 import type { Pos } from '../model/edit';
 import { bottomLine, fromDiatonic } from '../model/pitch';
@@ -82,7 +83,7 @@ export function hitTest(root: Element, project: Project, x: number, y: number, t
   const sb = cands.reduce((a, b) => (Math.abs((a.top + a.bottom) / 2 - y) <= Math.abs((b.top + b.bottom) / 2 - y) ? a : b));
   const steps = Math.max(-10, Math.min(18, Math.round((sb.bottom - y) / (sb.space / 2))));
   const clef = project.staves[sb.staff].clef;
-  const pitch = fromDiatonic(bottomLine(clef) + steps, project.key.fifths);
+  const pitch = fromDiatonic(bottomLine(clef) + steps, keyAt(project, sb.bar).fifths);
   const evs = eventBoxes(root, project, sb.bar, sb.staff);
   const mk = (tick: number): Pos => (sb.staff ? { bar: sb.bar, tick, staff: sb.staff } : { bar: sb.bar, tick });
   if (!evs.length) return { pos: mk(0), pitch, select: false };
