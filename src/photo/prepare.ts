@@ -1,5 +1,5 @@
 import { PHOTO_LIMITS, type PhotoImage } from './schema';
-import { findStrips, rowInk } from './strips';
+import { estimateSkew, findStrips, rowInk } from './strips';
 
 /** Fotoğrafı tarayıcıya çizdirir. iPhone'da HEIC de çözülür (Safari); sonuç JPEG olarak gönderilir. */
 async function loadBitmap(file: Blob): Promise<ImageBitmap | HTMLImageElement> {
@@ -37,13 +37,52 @@ async function toJpeg(c: HTMLCanvasElement, quality = 0.85): Promise<string> {
   return btoa(s);
 }
 
+function grayOf(src: CanvasImageSource, W: number, H: number, width: number) {
+  const ks = Math.min(1, width / W);
+  const small = canvas(W * ks, H * ks);
+  const sc = small.getContext('2d', { willReadFrequently: true })!;
+  sc.fillStyle = '#fff';
+  sc.fillRect(0, 0, small.width, small.height);
+  sc.drawImage(src, 0, 0, small.width, small.height);
+  const px = sc.getImageData(0, 0, small.width, small.height).data;
+  const gray = new Uint8ClampedArray(small.width * small.height);
+  for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000;
+  return { gray, w: small.width, h: small.height, ks };
+}
+
+/**
+ * Eğik çekilmiş sayfayı düzeltir: porte çizgilerinin açısı bulunur, sayfa ters yönde döndürülür (beyaz zemin).
+ * iPhone'da tuval sınırı (~16 MP) aşılmasın diye en uzun kenar 3200 px'e indirilir.
+ */
+export function deskew(bmp: CanvasImageSource, W: number, H: number): { src: CanvasImageSource; W: number; H: number; angle: number } {
+  const g = grayOf(bmp, W, H, 900);
+  const angle = estimateSkew(g.gray, g.w, g.h);
+  if (Math.abs(angle) < 0.3) return { src: bmp, W, H, angle: 0 };
+  const k = Math.min(1, 3200 / Math.max(W, H));
+  const a = (-angle * Math.PI) / 180;
+  const w = W * k;
+  const h = H * k;
+  const cw = Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a));
+  const ch = Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a));
+  const c = canvas(cw, ch);
+  const cx = c.getContext('2d')!;
+  cx.fillStyle = '#fff';
+  cx.fillRect(0, 0, c.width, c.height);
+  cx.translate(c.width / 2, c.height / 2);
+  cx.rotate(a);
+  cx.drawImage(bmp, -w / 2, -h / 2, w, h);
+  return { src: c, W: c.width, H: c.height, angle };
+}
+
 /**
  * Bir sayfa: bütün görüntü (uzun kenar 1600 px) + porte aralarından kesilmiş yüksek çözünürlüklü şeritler (genişlik ≤ 2000 px).
+ * Önce eğiklik düzeltilir (şeritler ancak düz sayfada porte aralarından kesilebilir).
  */
 export async function preparePage(file: Blob, pageNo: number, maxStrips = 10, scale = 1): Promise<PhotoImage[]> {
-  const bmp = await loadBitmap(file);
-  const W = 'naturalWidth' in bmp ? bmp.naturalWidth : bmp.width;
-  const H = 'naturalHeight' in bmp ? bmp.naturalHeight : bmp.height;
+  const loaded = await loadBitmap(file);
+  const W0 = 'naturalWidth' in loaded ? loaded.naturalWidth : loaded.width;
+  const H0 = 'naturalHeight' in loaded ? loaded.naturalHeight : loaded.height;
+  const { src: bmp, W, H } = deskew(loaded, W0, H0);
   // Bütün sayfa
   const k = Math.min(1, (1600 * scale) / Math.max(W, H));
   const whole = canvas(W * k, H * k);
@@ -54,15 +93,13 @@ export async function preparePage(file: Blob, pageNo: number, maxStrips = 10, sc
   const out: PhotoImage[] = [{ media_type: 'image/jpeg', data: await toJpeg(whole, scale < 1 ? 0.75 : 0.82), label: `Sayfa ${pageNo} — tam görüntü` }];
 
   // Şerit bulma: ~1000 px genişlikte gri tonlu kopya üzerinde
-  const ks = Math.min(1, 1000 / W);
-  const small = canvas(W * ks, H * ks);
-  const sc = small.getContext('2d', { willReadFrequently: true })!;
-  sc.drawImage(bmp, 0, 0, small.width, small.height);
-  const px = sc.getImageData(0, 0, small.width, small.height).data;
-  const gray = new Uint8ClampedArray(small.width * small.height);
-  for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000;
-  let strips = findStrips(rowInk(gray, small.width, small.height));
-  if (strips.length <= 1) return out; // tek sistem: bütün görüntü yeterli
+  const { gray, w: sw, h: sh, ks } = grayOf(bmp, W, H, 1000);
+  let strips = findStrips(rowInk(gray, sw, sh));
+  const close = () => 'close' in loaded && loaded.close();
+  if (strips.length <= 1) {
+    close();
+    return out; // tek sistem: bütün görüntü yeterli
+  }
   if (strips.length > maxStrips) {
     // Komşuları birleştirerek sınıra indir
     const per = Math.ceil(strips.length / maxStrips);
@@ -81,7 +118,7 @@ export async function preparePage(file: Blob, pageNo: number, maxStrips = 10, sc
     cx.drawImage(bmp, 0, y0, W, hh, 0, 0, c.width, c.height);
     out.push({ media_type: 'image/jpeg', data: await toJpeg(c, scale < 1 ? 0.78 : 0.85), label: `Sayfa ${pageNo} — şerit ${i + 1}/${strips.length}` });
   }
-  if ('close' in bmp) bmp.close();
+  close();
   return out;
 }
 

@@ -1,4 +1,4 @@
-import type { PhotoImage } from './schema';
+import type { PhotoImage, PhotoMode, PhotoScore, RepairProblem } from './schema';
 
 const KEY = 'nota-defteri:fotoSunucu';
 
@@ -26,27 +26,43 @@ export function saveServer(s: PhotoServer) {
 }
 
 /** Sunucuya gönderir; sonuç güvenilmezdir — çağıran `photoToProject` ile doğrular. */
-export async function requestScore(server: PhotoServer, images: PhotoImage[], signal?: AbortSignal): Promise<unknown> {
+export async function requestScore(server: PhotoServer, images: PhotoImage[], signal?: AbortSignal, mode: PhotoMode = 'melody'): Promise<unknown> {
+  return (await post(server, { images, mode }, signal)).sonuc;
+}
+
+/** İkinci okuma: süresi tutmayan ölçüleri yeniden okutur. Sonuç güvenilmezdir — `applyRepair` doğrular. */
+export async function requestRepair(
+  server: PhotoServer,
+  images: PhotoImage[],
+  score: PhotoScore,
+  problems: RepairProblem[],
+  signal?: AbortSignal,
+  mode: PhotoMode = 'melody',
+): Promise<unknown> {
+  return (await post(server, { images, mode, repair: { score, problems } }, signal)).duzeltme;
+}
+
+async function post(server: PhotoServer, payload: unknown, signal?: AbortSignal): Promise<{ sonuc?: unknown; duzeltme?: unknown }> {
   if (!server.url) throw new Error('Fotoğraftan nota sunucusu ayarlanmamış (aşağıdaki "Sunucu ayarı").');
   let res: Response;
   try {
     res = await fetch(server.url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(server.code ? { 'x-nota-erisim': server.code } : {}) },
-      body: JSON.stringify({ images }),
+      body: JSON.stringify(payload),
       signal,
     });
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new Error('Sunucuya ulaşılamadı. İnternet bağlantısını ve sunucu adresini kontrol edin.');
   }
-  let body: { sonuc?: unknown; hata?: string } = {};
+  let body: { sonuc?: unknown; duzeltme?: unknown; hata?: string } = {};
   try {
     body = await res.json();
   } catch {
     /* boş */
   }
   if (!res.ok) throw new Error(body.hata ?? `Sunucu hatası (${res.status})`);
-  if (!body.sonuc) throw new Error('Sunucu boş yanıt döndü');
-  return body.sonuc;
+  if (!body.sonuc && !body.duzeltme) throw new Error('Sunucu boş yanıt döndü');
+  return body;
 }

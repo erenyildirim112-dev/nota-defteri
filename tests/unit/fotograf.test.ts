@@ -12,24 +12,40 @@ const n = (pitch: string | null, dur: 'w' | 'h' | 'q' | 'e' | 's' | 't', extra: 
   dots: 0,
   tie: false,
   triplet: false,
+  grace: false,
+  artic: [],
+  dyn: null,
   chord: null,
   lyric: null,
   ...extra,
 });
 
+const M = (notes: ReturnType<typeof n>[], extra: Partial<PhotoScore['measures'][0]> = {}): PhotoScore['measures'][0] => ({
+  left: 'normal',
+  right: 'single',
+  ending: null,
+  sign: null,
+  jump: null,
+  notes,
+  lower: null,
+  ...extra,
+});
+
 const SCORE: PhotoScore = {
+  pitchMode: 'written',
   title: 'Üsküdar’a Gider İken',
   composer: 'Anonim',
   key: { fifths: 0, mode: 'minor' },
   meter: { count: 2, unit: 4 },
   tempo: 80,
   clef: 'G',
+  lowerClef: null,
   measures: [
-    { left: 'repeat-start', right: 'single', notes: [n('A4', 'q', { chord: 'Am', lyric: 'Üs-' }), n('B4', 'e'), n('C5', 'e')] },
-    { left: 'normal', right: 'single', notes: [n('B4', 'e'), n('G#4', 'e'), n('A4', 'q', { tie: true })] },
-    { left: 'normal', right: 'repeat-end', notes: [n('A4', 'q'), n(null, 'q')] },
-    { left: 'normal', right: 'single', notes: [n('E5', 'q'), n('D5', 'e', { triplet: true }), n('C5', 'e', { triplet: true }), n('B4', 'e', { triplet: true })] },
-    { left: 'normal', right: 'single', notes: [n('A4', 'q')] },
+    M([n('A4', 'q', { chord: 'Am', lyric: 'Üs-' }), n('B4', 'e'), n('C5', 'e')], { left: 'repeat-start' }),
+    M([n('B4', 'e'), n('G#4', 'e'), n('A4', 'q', { tie: true })]),
+    M([n('A4', 'q'), n(null, 'q')], { right: 'repeat-end' }),
+    M([n('E5', 'q'), n('D5', 'e', { triplet: true }), n('C5', 'e', { triplet: true }), n('B4', 'e', { triplet: true })]),
+    M([n('A4', 'q')]),
   ],
   uncertain: [{ measure: 4, note: 'Triole işareti silik' }],
 };

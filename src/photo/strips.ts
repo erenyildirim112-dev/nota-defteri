@@ -74,3 +74,42 @@ export function findStrips(ink: Float32Array, opts: { minGapRatio?: number; pad?
   const pad = opts.pad ?? Math.round(space * 0.8);
   return cuts.slice(0, -1).map((y0, i) => ({ y0: Math.max(0, y0 - pad), y1: Math.min(h, cuts[i + 1] + pad) }));
 }
+
+/**
+ * Eğiklik (derece): porte çizgileri yatay olunca satır izdüşümü en keskin hâlini alır.
+ * Her açı için koyu pikseller y − x·tan(a) satırına toplanır; kareler toplamı en büyük olan açı seçilir.
+ * Pozitif açı: çizgiler sağa doğru aşağı iniyor (saat yönünde dönmüş). Düzeltmek için −açı kadar döndürülür.
+ */
+export function estimateSkew(gray: Uint8ClampedArray | Uint8Array, w: number, h: number, maxDeg = 6, stepDeg = 0.2): number {
+  let sum = 0;
+  for (let i = 0; i < gray.length; i += 7) sum += gray[i];
+  const th = Math.min(160, (sum / Math.ceil(gray.length / 7)) * 0.7);
+  // Koyu pikseller (seyreltilmiş): hız için en çok ~60 bin nokta.
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const stride = Math.max(1, Math.round(Math.sqrt((w * h) / 400_000)));
+  for (let y = 0; y < h; y += stride) for (let x = 0; x < w; x += stride) if (gray[y * w + x] < th) (xs.push(x - w / 2), ys.push(y));
+  if (xs.length < 50) return 0;
+  const pad = Math.ceil(w * Math.tan((maxDeg * Math.PI) / 180)) + 2;
+  const hist = new Float64Array(h + 2 * pad);
+  const score = (deg: number) => {
+    const t = Math.tan((deg * Math.PI) / 180);
+    hist.fill(0);
+    for (let i = 0; i < xs.length; i++) hist[Math.round(ys[i] - xs[i] * t) + pad]++;
+    let s = 0;
+    for (const v of hist) s += v * v;
+    return s;
+  };
+  let best = 0;
+  let bestS = -1;
+  for (let d = -maxDeg; d <= maxDeg + 1e-9; d += stepDeg) {
+    const s = score(d);
+    if (s > bestS) ((bestS = s), (best = d));
+  }
+  // İnce ayar
+  for (let d = best - stepDeg; d <= best + stepDeg + 1e-9; d += stepDeg / 5) {
+    const s = score(d);
+    if (s > bestS) ((bestS = s), (best = d));
+  }
+  return Math.round(best * 100) / 100;
+}

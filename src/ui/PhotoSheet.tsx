@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { readServer, requestScore, saveServer } from '../photo/client';
-import { mergePages, photoToProject } from '../photo/convert';
+import { readServer, requestRepair, requestScore, saveServer } from '../photo/client';
+import { photoToProject } from '../photo/convert';
+import { transcribePages } from '../photo/pipeline';
 import { preparePageForRequest } from '../photo/prepare';
+import type { PhotoMode } from '../photo/schema';
 import type { Project } from '../model/types';
 
 interface Props {
@@ -17,6 +19,7 @@ export function PhotoSheet({ onDone, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [server, setServer] = useState(readServer);
   const [showServer, setShowServer] = useState(!readServer().url);
+  const [mode, setMode] = useState<PhotoMode>(() => (localStorage.getItem('nota-defteri:fotoOkuma') === 'piano' ? 'piano' : 'melody'));
   const abort = useRef<AbortController | null>(null);
   const pick = useRef<HTMLInputElement>(null);
   const cam = useRef<HTMLInputElement>(null);
@@ -41,20 +44,20 @@ export function PhotoSheet({ onDone, onClose }: Props) {
     const ctl = new AbortController();
     abort.current = ctl;
     try {
-      // Her sayfa ayrı istek: gövde sınırı ve süre sınırı aşılmaz.
-      const raws: unknown[] = [];
-      for (const [i, f] of files.entries()) {
-        const of = files.length > 1 ? ` (${i + 1}/${files.length})` : '';
-        setStage(`Sayfa hazırlanıyor${of}: porte şeritleri kesiliyor…`);
-        const images = await preparePageForRequest(f, i + 1);
-        setStage(`Nota okunuyor${of}… (sayfa başına bir iki dakika sürebilir)`);
-        raws.push(await requestScore(server, images, ctl.signal));
-      }
-      const r = photoToProject(mergePages(raws));
+      // Her sayfa ayrı istek: gövde sınırı ve süre sınırı aşılmaz. Süresi tutmayan ölçüler bir kez daha okunur.
+      const res = await transcribePages(files, {
+        prepare: preparePageForRequest,
+        read: (images) => requestScore(server, images, ctl.signal, mode),
+        repair: (images, score, problems) => requestRepair(server, images, score, problems, ctl.signal, mode),
+        stage: setStage,
+      });
+      const r = photoToProject(res.merged);
       const parts = [`${r.project.measures.length} ölçü`];
+      if (res.repaired) parts.push(`${res.repaired} ölçü ikinci okumada düzeldi`);
       if (r.badBars.length) parts.push(`${r.badBars.length} ölçünün süresi tutmuyor`);
       if (r.uncertain.length) parts.push(`${r.uncertain.length} şüpheli yer`);
-      onDone(r.project, parts.join(' · ') + (r.warnings.length ? ` · ${r.warnings.join(' ')}` : ''));
+      const extra = [...r.warnings, ...res.notes];
+      onDone(r.project, parts.join(' · ') + (extra.length ? ` · ${extra.join(' ')}` : ''));
     } catch (e) {
       if ((e as Error).name !== 'AbortError') setError((e as Error).message);
       setPhase('idle');
@@ -82,8 +85,22 @@ export function PhotoSheet({ onDone, onClose }: Props) {
         {phase === 'idle' && (
           <>
             <p className="small muted">
-              Nota sayfalarının fotoğrafını çekin ya da galeriden seçin (en fazla 8 sayfa, sırayla). Sayfayı düz ve aydınlık çekin. İlk sürüm en üst portedeki ana ezgiyi okur.
+              Nota sayfalarının fotoğrafını çekin ya da galeriden seçin (en fazla 8 sayfa, sırayla). Sayfanın tamamı görünsün ve aydınlık olsun; hafif eğiklik kendiliğinden düzeltilir.
             </p>
+            <label className="photo-mode">
+              Okunacak
+              <select
+                value={mode}
+                onChange={(e) => {
+                  const m = e.target.value as PhotoMode;
+                  setMode(m);
+                  localStorage.setItem('nota-defteri:fotoOkuma', m);
+                }}
+              >
+                <option value="melody">Ezgi (her sistemin en üst portesi)</option>
+                <option value="piano">Piyano (sağ el + sol el)</option>
+              </select>
+            </label>
             <div className="audio-src">
               <button type="button" onClick={() => cam.current?.click()}>
                 📷 Fotoğraf çek

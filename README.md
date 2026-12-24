@@ -146,7 +146,7 @@ tests/e2e/      Playwright
   - İsteğe bağlı erişim kodu tanımlanabilir; izinli kaynaklar (CORS) listelenebilir.
   - Model reddederse ya da çıktı yarım kalırsa Türkçe hata gösterilir. Ret durumunda sunucu tarafı yedek model otomatik devreye girer.
 - **Yayın (Vercel):**
-  1. Depoyu Vercel'e bağlayın, kök klasör `nota-defteri`.
+  1. Bu depoyu Vercel'e bağlayın (kök klasör: deponun kökü).
   2. Ortam değişkenleri:
      - `ANTHROPIC_API_KEY` (zorunlu)
      - `NOTA_ERISIM_KODU` (önerilir)
@@ -188,3 +188,27 @@ tests/e2e/      Playwright
   - Birim: triole yazma/silme/ölçüleme, işaretler, çalma sırası (volta, D.C. al Fine, D.S. al Coda, dönüşte tekrar yapılmaması), dinamik/staccato/fermata çalımı, koma perdeleri ve transpozesi, iki porte, Verovio çizimi.
   - MusicXML gidiş-dönüş: iki porte + tüm işaretler + koma aynı modele döner.
   - Uçtan uca (iPhone görünümü): triole + işaretler + kayıt/yeniden açma; piyano portesinde sol ele yazma + koma.
+
+### Fotoğraftan nota — iyileştirme (8. adımdan sonra)
+- **Perdeleri kurallar uygular, yapay zekâ değil.** Model artık perdeleri *yazıldığı gibi* okur: nota başının yeri ve yalnız o notanın önünde basılı değiştirici. Kuralları uygulama kendisi uygular (`writtenToSounding`):
+  - armatür;
+  - ölçü içinde aynı yer ve oktavda taşınan değiştirici (natürel dahil);
+  - bağla ölçü çizgisini geçen değiştirici;
+  - ölçü çizgisinde sıfırlama.
+  Bu, modelin en sık hatasını (armatürü unutmak ya da iki kez uygulamak) ortadan kaldırır.
+- **İkinci okuma:** süresi usule uymayan ölçüler (tamamen esli ölçüler ve kendini tamamlayan öncül hariç) aynı görüntülerle bir kez daha okutulur. Modele ilk okuma ve sorunlu ölçülerin listesi verilir. Yeni okuma ancak süreyi düzeltiyorsa alınır. Kaç ölçünün düzeldiği bildirimde yazar. İkinci okuma başarısız olursa ilk okuma kullanılır.
+- **Eğiklik düzeltme:** porte çizgilerinin açısı satır izdüşümünün keskinliğinden bulunur (±6°). Sayfa döndürülür, şeritler porte aralarından doğru kesilir.
+- **Yeni okunanlar:**
+  - artikülasyon (staccato, tenuto, aksan, marcato, fermata) ve dinamikler (pp…ff, sfz, fp, cresc., dim.);
+  - volta (1./2. son), segno/coda, Fine, D.C., D.S., To Coda (8. adımdaki çalma bunları izler);
+  - süsleme notaları ayıklanır (sayıya girmez, bildirilir);
+  - çok ölçülük es, ölçü ölçü açılır;
+  - ölçü esi, 3/4'te birlik es yazılsa da ölçüyü doldurur.
+- **Öncül:** ilk ölçü kısaysa notalar ölçünün sonuna yazılır, eksik süre başa es olarak konur. Son ölçü onu tamamlıyorsa hata sayılmaz.
+- **Piyano okuması:** 📷 penceresinde "Okunacak: Piyano (sağ el + sol el)". İki porte okunur, eser piyano düzeninde açılır. Süresi tutmayan ölçüler "sağ el / sol el" diye ayrı raporlanır. Seçim hatırlanır.
+- **Model istemi** baştan yazıldı: porte konumundan perde okuma, kiriş sayısından süre, bağ ile legato bağının ayrımı, ölçü süresi denetimi, işaretlerin anlamı.
+- **Uyumluluk:** sunucu henüz güncellenmediyse eski biçimdeki yanıt (duyulan perdeler) eskisi gibi okunur; ikinci okuma yapılmaz. Yeni özellikler için Vercel'deki sunucu işlevi bu sürümle yeniden yayınlanmalıdır.
+- **İstek boyutu:** görüntüler toplamı 4 MB'a indirildi; ikinci okumada eklenen ilk sonuçla birlikte istek Vercel'in 4,5 MB sınırının altında kalır.
+- **Testler:**
+  - Birim: değiştirici kuralları (diyezli/bemollü ton, natürel, oktav, bağ, akor); eski yanıt uyumu; öncül; ölçü esi; süsleme; işaretler; piyano; sorunlu ölçü bulma; ikinci okumanın uygulanması ve reddedilmesi; işlem hattı (başarı, hata, iptal, eski sunucu); sunucuda ikinci okuma isteğinin doğrulanması; bilinen açılarda eğiklik tahmini.
+  - Uçtan uca: 3° eğik "fotoğraf" iki şeride ayrılır; piyano okuması iki porte çizer; süresi tutmayan ölçü otomatik olarak yeniden okunur.
