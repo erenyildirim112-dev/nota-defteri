@@ -32,9 +32,9 @@ const snapshot = (durum: string, ilerleme: number, upto: number) => ({
   dosyalar: durum === 'bitti' ? ['musicxml', 'midi', 'notalar', 'ozet'] : [],
 });
 
-async function mockServer(page: Page, log: string[]) {
+async function mockServer(page: Page, log: string[], host = HOST) {
   let polls = 0;
-  await page.route(`${HOST}/**`, async (route: Route) => {
+  await page.route(`${host}/**`, async (route: Route) => {
     const req = route.request();
     const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'X-Erisim-Kodu, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 200, headers: cors });
@@ -127,4 +127,47 @@ test('sunucudaki iş başarısız olursa Türkçe ileti ve ipucu gösterilir', a
   await dlg.getByTestId('server-file').setInputFiles(songPath);
   await expect(dlg.getByRole('alert')).toContainText('Demucs ses dosyasını okuyamadı. Dosya bozuk olabilir.', { timeout: 20_000 });
   await expect(dlg.getByText('Sunucuda süren iş')).toHaveCount(0);
+});
+
+test('Codespaces sayfasındaki “Nota Defteri’ne bağla” bağlantısı sunucuyu onayla ayarlar', async ({ page }) => {
+  const host = 'https://deneme-alani-x7k2-7860.app.github.dev';
+  const link = `./#sesnota=${encodeURIComponent(host)}&kod=${encodeURIComponent(KOD)}`;
+  const log: string[] = [];
+  await mockServer(page, log, host);
+
+  // Vazgeçilirse hiçbir şey kaydedilmez; bağlantı adresten silinir
+  await page.goto(link);
+  const offer = page.getByRole('group', { name: 'sesnota sunucusuna bağlan' });
+  await expect(offer).toContainText('deneme-alani-x7k2-7860.app.github.dev');
+  await expect(offer).toContainText('erişim koduyla');
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
+  await offer.getByRole('button', { name: 'Vazgeç, bağlanma' }).click();
+  await expect(offer).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('nota-defteri:sesnota'))).toBeNull();
+  expect(log).toEqual([]);
+
+  // Bağlan: ayar kaydedilir, bağlantı denenir, Sesten nota penceresi açılır
+  await page.goto(link);
+  await offer.getByRole('button', { name: 'Bağlan', exact: true }).click();
+  await expect(page.locator('.notice')).toContainText('sesnota sunucusuna bağlanıldı ✓ (sürüm 0.1.0)');
+  const dlg = page.getByRole('dialog', { name: 'Sesten nota' });
+  await expect(dlg).toBeVisible();
+  const box = dlg.getByRole('region', { name: 'Şarkıdan partisyon (sunucuda)' });
+  await dlg.getByText('Sunucu ayarı ✓').click();
+  await expect(box.getByLabel('Sunucu adresi')).toHaveValue(host);
+  await expect(box.getByLabel('Erişim kodu')).toHaveValue(KOD);
+  expect(log).toContain('GET /api/durum');
+});
+
+test('adres alanına bağlantının tamamı yapıştırılınca adres ve erişim kodu dolar (ana ekrandaki uygulama için)', async ({ page }) => {
+  const host = 'https://deneme-alani-x7k2-7860.app.github.dev';
+  await mockServer(page, [], host);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Sesten nota' }).click();
+  const box = page.getByRole('dialog', { name: 'Sesten nota' }).getByRole('region', { name: 'Şarkıdan partisyon (sunucuda)' });
+  await box.getByLabel('Sunucu adresi').fill(`https://erenyildirim112-dev.github.io/nota-defteri/#sesnota=${encodeURIComponent(host)}&kod=${KOD}`);
+  await box.getByRole('button', { name: 'Kaydet ve bağlantıyı dene' }).click();
+  await expect(box.getByRole('status')).toContainText('Bağlantı tamam: sesnota 0.1.0');
+  await expect(box.getByLabel('Sunucu adresi')).toHaveValue(host);
+  await expect(box.getByLabel('Erişim kodu')).toHaveValue(KOD);
 });

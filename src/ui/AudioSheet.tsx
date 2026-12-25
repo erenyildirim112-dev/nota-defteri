@@ -3,9 +3,9 @@ import { analyzeInWorker, decodeToMono, MAX_SECONDS, MicRecorder, polyModelUrl }
 import {
   checkServer,
   jobNotes,
-  normalizeUrl,
   readPending,
   readServer,
+  resolveServer,
   savePending,
   saveServer,
   ServerError,
@@ -225,24 +225,31 @@ export function AudioSheet({ onDone, onClose }: Props) {
   const processServer = (file: File) =>
     runServer(async () => {
       const name = file.name.replace(/\.[^.]+$/, '');
+      const cfg = resolveServer(server);
       setStage('Şarkı sunucuya yükleniyor…');
-      const j0 = await uploadSong(server, file, file.name, { title: name }, (p) => {
+      const j0 = await uploadSong(cfg, file, file.name, { title: name }, (p) => {
         setProgress(p * 0.1);
         setStage(`Şarkı sunucuya yükleniyor… %${Math.round(p * 100)}`);
       });
-      const pend = { id: j0.id, name, url: normalizeUrl(server.url), at: Date.now() };
+      const pend = { id: j0.id, name, url: cfg.url, at: Date.now() };
       savePending(pend);
       setPending(pend);
       setJob(j0);
-      await finishServerJob(server, j0.id, name);
+      await finishServerJob(cfg, j0.id, name);
     });
 
-  const resumeServer = (p: PendingJob) => runServer(() => finishServerJob({ ...server, url: p.url }, p.id, p.name));
+  const resumeServer = (p: PendingJob) => runServer(() => finishServerJob({ ...resolveServer(server), url: p.url }, p.id, p.name));
+
+  /** Ayarı çözüp kaydeder (adres alanına “Nota Defteri'ne bağla” bağlantısı yapıştırıldıysa kod da dolar). */
+  const commitServer = () => {
+    const cfg = resolveServer(server);
+    if (cfg.url !== server.url || cfg.code !== server.code) setServer(cfg);
+    saveServer(cfg);
+    return cfg;
+  };
 
   const testServer = async () => {
-    const cfg = { url: normalizeUrl(server.url), code: server.code.trim() };
-    setServer(cfg);
-    saveServer(cfg);
+    const cfg = commitServer();
     setSrvMsg({ ok: true, text: 'Bağlanılıyor…' });
     try {
       const s = await checkServer(cfg);
@@ -389,10 +396,10 @@ export function AudioSheet({ onDone, onClose }: Props) {
                       autoCapitalize="off"
                       autoCorrect="off"
                       spellCheck={false}
-                      placeholder="https://kullanici-sesnota.hf.space"
+                      placeholder="https://…app.github.dev ya da bağlantının tamamı"
                       value={server.url}
                       onChange={(e) => setServer({ ...server, url: e.target.value })}
-                      onBlur={() => saveServer(server)}
+                      onBlur={commitServer}
                     />
                   </label>
                   <label className="wide">
@@ -402,7 +409,7 @@ export function AudioSheet({ onDone, onClose }: Props) {
                       autoComplete="off"
                       value={server.code}
                       onChange={(e) => setServer({ ...server, code: e.target.value })}
-                      onBlur={() => saveServer(server)}
+                      onBlur={commitServer}
                     />
                   </label>
                 </div>

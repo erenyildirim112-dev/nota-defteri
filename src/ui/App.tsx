@@ -60,6 +60,7 @@ import { suggestChords, suggestKeys, VOICES } from '../model/suggest';
 import { AudioSheet } from './AudioSheet';
 import { AudioTune } from './AudioTune';
 import { transcribe } from '../audio/transcribe';
+import { CONNECT_PREFIX, checkServer, parseConnectLink, saveServer, type ServerConfig } from '../audio/sesnota';
 import { PhotoSheet } from './PhotoSheet';
 import { PhotoReport } from './PhotoReport';
 import type { CloudStatus } from './CloudPanel';
@@ -129,7 +130,13 @@ export function App() {
   const [sheet, setSheet] = useState(false);
   const [audioSheet, setAudioSheet] = useState(false);
   const [photoSheet, setPhotoSheet] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(() =>
+    location.hash.startsWith(CONNECT_PREFIX) && !parseConnectLink(location.hash) ? 'sesnota bağlantısı okunamadı; sunucu ayarı değişmedi.' : null,
+  );
+  /** “Nota Defteri'ne bağla” bağlantısıyla gelindiyse önerilen sunucu (onay bekler) */
+  const [connectOffer, setConnectOffer] = useState<ServerConfig | null>(() =>
+    location.hash.startsWith(CONNECT_PREFIX) ? parseConnectLink(location.hash) : null,
+  );
   const [toast, setToast] = useState<string | null>(null);
   const [stage, setStage] = useState<StageItem[] | null>(null);
   const [setlistOpen, setSetlistOpen] = useState(false);
@@ -352,6 +359,37 @@ export function App() {
       }
     })();
   }, [refreshList, setupSync, syncNow, scheduleSync]);
+
+  useEffect(() => {
+    // Sunucu bağlantısı adreste kalmasın (yer imine, paylaşıma geçmesin); ilk açılıştaki öneri yukarıda okundu.
+    // Uygulama açıkken bağlantıya dokunulursa (yalnız # değişir, sayfa yenilenmez) burada okunur.
+    const take = (first: boolean) => {
+      if (!location.hash.startsWith(CONNECT_PREFIX)) return;
+      if (!first) {
+        const offer = parseConnectLink(location.hash);
+        setConnectOffer(offer);
+        if (!offer) setNotice('sesnota bağlantısı okunamadı; sunucu ayarı değişmedi.');
+      }
+      window.history.replaceState(null, '', location.pathname + location.search);
+    };
+    take(true);
+    const onHash = () => take(false);
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const acceptConnect = async (cfg: ServerConfig) => {
+    setConnectOffer(null);
+    saveServer(cfg);
+    setNotice('sesnota sunucusu kaydedildi; bağlantı deneniyor…');
+    try {
+      const s = await checkServer(cfg);
+      setNotice(`sesnota sunucusuna bağlanıldı ✓ (sürüm ${s.surum}). “Şarkı seç ve ayır” ile şarkı gönderebilirsiniz.`);
+      setAudioSheet(true);
+    } catch (e) {
+      setNotice(`Sunucu kaydedildi ama şu an ulaşılamadı: ${(e as Error).message} Codespace sayfası “Sunucu çalışıyor” diyorsa birkaç saniye sonra Sesten nota → Sunucu ayarı → “Kaydet ve bağlantıyı dene”.`);
+    }
+  };
 
   useEffect(() => {
     const onOnline = () => scheduleSync(500);
@@ -1000,6 +1038,21 @@ export function App() {
               </header>
               {panel === 'eser' ? eserPanel : exportPanel}
             </section>
+          )}
+
+          {connectOffer && (
+            <div className="notice connect" role="group" aria-label="sesnota sunucusuna bağlan">
+              <span>
+                Bu bağlantı, şarkıdan partisyon için sesnota sunucusunu <b>{new URL(connectOffer.url).host}</b> olarak ayarlıyor
+                {connectOffer.code ? ' (erişim koduyla)' : ''}. Şarkılarınız bu sunucuya gönderilir; yalnız kendi sunucunuzsa bağlanın.
+              </span>
+              <button type="button" className="primary" onClick={() => void acceptConnect(connectOffer)}>
+                Bağlan
+              </button>
+              <button type="button" className="icon-btn" onClick={() => setConnectOffer(null)} aria-label="Vazgeç, bağlanma">
+                <IconClose size={18} />
+              </button>
+            </div>
           )}
 
           {notice && (

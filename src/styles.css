@@ -241,6 +241,11 @@ button:disabled { cursor: default; }
 .notice { display: flex; align-items: flex-start; gap: 6px; padding: 8px 4px 8px 12px; font-size: 14px; border-left: 3px solid var(--play); }
 .notice > span { flex: 1; padding-top: 2px; }
 .notice .icon-btn { width: 32px; height: 32px; }
+.notice.connect { align-items: center; border-left-color: var(--sel); }
+.notice.connect .primary {
+  min-height: 36px; padding: 0 14px; border-radius: var(--radius); border: 1px solid var(--sel);
+  background: var(--sel); color: #fff; font-weight: 650;
+}
 .part-note { padding: 8px 12px; font-size: 14px; border-left: 3px solid var(--sel); }
 /* Perde gösterimi (konser / yazılı) ve ses aralığı uyarısı */
 .pitch-bar, .range-note {

@@ -68,6 +68,36 @@ export function normalizeUrl(raw: string): string {
   return u.replace(/[/?#]+$/, '');
 }
 
+/** sesnota'nın Codespaces sayfasındaki “Nota Defteri'ne bağla” bağlantısı: …/#sesnota=<adres>&kod=<kod> */
+export const CONNECT_PREFIX = '#sesnota=';
+
+/**
+ * Bağlantı (ya da yalnız # kısmı) sunucu adresi ve erişim kodu taşıyorsa çözer; taşımıyorsa null.
+ * Adres https olmalı (yerel deneme için http://localhost ve 127.0.0.1 de olur).
+ */
+export function parseConnectLink(text: string): ServerConfig | null {
+  const t = text.trim();
+  const i = t.indexOf(CONNECT_PREFIX);
+  if (i < 0) return null;
+  const params = new URLSearchParams(t.slice(i + 1));
+  const url = normalizeUrl(params.get('sesnota') ?? '');
+  try {
+    const u = new URL(url);
+    const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    if (!(u.protocol === 'https:' || (local && u.protocol === 'http:')) || u.username || u.password) return null;
+  } catch {
+    return null;
+  }
+  return { url, code: (params.get('kod') ?? '').trim() };
+}
+
+/** Ayarı kaydetmeye hazırlar: adres alanına bağlantının tamamı yapıştırıldıysa adresi ve kodu ondan alır. */
+export function resolveServer(c: ServerConfig): ServerConfig {
+  const link = parseConnectLink(c.url);
+  if (link) return { url: link.url, code: link.code || c.code.trim() };
+  return { url: normalizeUrl(c.url), code: c.code.trim() };
+}
+
 export function readServer(): ServerConfig {
   try {
     const c = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? '{}');
@@ -79,7 +109,7 @@ export function readServer(): ServerConfig {
 
 export function saveServer(c: ServerConfig): void {
   try {
-    localStorage.setItem(CONFIG_KEY, JSON.stringify({ url: normalizeUrl(c.url), code: c.code.trim() }));
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(resolveServer(c)));
   } catch {
     /* yalnız bu oturum */
   }
