@@ -2,7 +2,9 @@
  * Nota girişi komutları. Klavye kısayolları ve ekran klavyesi aynı komutlara çevrilir;
  * komutlar saf fonksiyondur (birim testleri tests/unit/editor.test.ts).
  */
-import { keyAt, rebarAll, setKeyChange, setMeterChange, setTempoChange } from '../model/changes';
+import { rebarAll, setKeyChange, setMeterChange, setTempoChange } from '../model/changes';
+import { transposeKey } from '../model/transpose';
+import { staffKeyAt } from '../model/yazili';
 import { clearMeasures, copyMeasures, deleteMeasures, duplicateMeasures, getClipboard, normRange, pasteMeasures, setClipboard, type Range } from '../model/clip';
 import {
   changeDuration, clampPos, getEvent, insertMeasure, moveLeft, moveRight, nextRehearsal, setBarline, setDynamic, setEventText, setFinger, setHairpin,
@@ -81,7 +83,7 @@ export function initialEditor(p: Project): EditorState {
   return {
     active: false,
     pos: { bar: 0, tick: 0 },
-    pitch: fromDiatonic(bottomLine(clef) + 4, p.key.fifths), // orta çizgi
+    pitch: fromDiatonic(bottomLine(clef) + 4, staffKeyAt(p, 0, 0).fifths), // orta çizgi
     selected: false,
     dur: { base: 4, dots: 0 },
     last: null,
@@ -128,7 +130,7 @@ function shiftRange(p: Project, staff: number, r: Range, delta: number): Project
                   : {
                       events: b.events.map((e) => {
                         if (e.kind !== 'note') return e;
-                        const f = keyAt(p, bi).fifths;
+                        const f = staffKeyAt(p, si, bi).fifths;
                         const mv = (x: Pitch) => stepPitch(x, delta, f);
                         return { ...e, pitches: e.pitches.map(mv), ...(e.graces ? { graces: e.graces.map((g) => ({ ...g, pitches: g.pitches.map(mv) })) } : {}) };
                       }),
@@ -237,7 +239,7 @@ const eventTicksOf = (e: { dur: Duration; tuplet?: { num: number; numbase: numbe
 };
 
 function applyInner(project: Project, ed0: EditorState, cmd: Command): Result {
-  const fifths = keyAt(project, ed0.pos.bar).fifths;
+  const fifths = staffKeyAt(project, ed0.pos.staff ?? 0, ed0.pos.bar).fifths;
   if (ed0.range) {
     const r = rangeInner(project, ed0, cmd, normRange(ed0.range));
     if (r) return r;
@@ -378,7 +380,7 @@ function applyInner(project: Project, ed0: EditorState, cmd: Command): Result {
     case 'eventText': {
       const t = markTarget(project, ed);
       if (!t) return { project, ed };
-      const f = keyAt(project, t.bar).fifths;
+      const f = staffKeyAt(project, t.staff ?? 0, t.bar).fifths;
       const p =
         cmd.type === 'slur'
           ? toggleSlur(project, t)
@@ -410,8 +412,11 @@ function applyInner(project: Project, ed0: EditorState, cmd: Command): Result {
       const p = setMeterChange(project, ed.pos.bar, cmd.meter);
       return { project: p, ed: { ...ed, pos: clampPos(p, { ...ed.pos, tick: 0 }), selected: false } };
     }
-    case 'keyChange':
-      return { project: setKeyChange(project, ed.pos.bar, cmd.key), ed };
+    case 'keyChange': {
+      // Yazılı perde görünümünde seçilen ton portenin yazılı tonudur: konser tonuna çevrilir.
+      const s = project.staves[ed.pos.staff ?? 0]?.shift;
+      return { project: setKeyChange(project, ed.pos.bar, cmd.key && s ? transposeKey(cmd.key, -s) : cmd.key), ed };
+    }
     case 'tempoChange':
       return { project: setTempoChange(project, ed.pos.bar, cmd.tempo), ed };
     case 'select':
@@ -436,7 +441,7 @@ function applyInner(project: Project, ed0: EditorState, cmd: Command): Result {
       if (cmd.staff >= project.staves.length) return { project, ed };
       const pos = clampPos(project, { ...ed.pos, staff: cmd.staff });
       const clef = project.staves[cmd.staff].clef;
-      return { project, ed: { ...ed, pos, selected: false, pitch: fromDiatonic(bottomLine(clef) + 4, fifths) } };
+      return { project, ed: { ...ed, pos, selected: false, pitch: fromDiatonic(bottomLine(clef) + 4, staffKeyAt(project, cmd.staff, pos.bar).fifths) } };
     }
   }
 }

@@ -6,6 +6,7 @@ import { eventsText } from '../command/notes';
 import { keyAt, meterAt, tempoAt } from './changes';
 import { pitchLabel, keyName } from './pitch';
 import { staffNames } from './staves';
+import { staffTranspose } from './calgi';
 import type { MusicEvent, Project } from './types';
 import { JUMP_TEXT } from '../render/mei';
 
@@ -55,7 +56,7 @@ export function scoreText(p: Project, maxChars = 60_000): string {
     `key: ${keyName(p.key)} (fifths ${p.key.fifths}, ${p.key.mode})`,
     `meter: ${p.meter.count}/${p.meter.unit}`,
     `tempo: ${p.tempo}`,
-    `staves: ${names.map((n, i) => `${i + 1}=${n} (${p.staves[i].clef} clef)`).join(', ')}`,
+    `staves: ${names.map((n, i) => `${i + 1}=${n} (${p.staves[i].clef} clef${staffTranspose(p.staves[i]) ? `, transposing instrument: written = sounding ${staffTranspose(p.staves[i]) > 0 ? '+' : ''}${staffTranspose(p.staves[i])} semitones; pitches below are sounding (concert)` : ''})`).join(', ')}`,
     `measures: ${p.measures.length}`,
     `system: ${p.system === 'aeu' ? 'Turkish makam (AEU koma accidentals, [+Nk] = N commas)' : 'western'}`,
   ].join('\n');

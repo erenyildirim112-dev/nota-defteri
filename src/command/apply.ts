@@ -8,6 +8,7 @@ import { eventTicks } from '../model/duration';
 import { insertMeasure, setBarline, setDynamic, setHairpin, setMeasureText, setText, updateAt, type Pos } from '../model/edit';
 import { isValidMeter } from '../model/meter';
 import { transposeProject } from '../model/transpose';
+import { setStaffCalgi } from '../model/yazili';
 import type { Meter, MusicEvent, Project } from '../model/types';
 import { parseBar } from './notes';
 import type { Op } from './schema';
@@ -111,6 +112,9 @@ export function applyOps(p0: Project, ops: Op[]): ApplyReport {
           break;
         case 'instrument':
           p = { ...p, instrument: op.id };
+          break;
+        case 'calgi':
+          p = setStaffCalgi(p, staffIdx(op.staff), op.id, op.keep);
           break;
         case 'artic': {
           const r = range(op.from, op.to);

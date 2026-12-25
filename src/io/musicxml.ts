@@ -13,7 +13,9 @@ import { newId } from '../model/id';
 import { AEU_ACCIDENTALS, aeuInfo, keyAlter, KOMA_SEMITONES } from '../model/pitch';
 import { JUMP_TEXT } from '../render/mei';
 import { keysOf, metersOf, sameKey, sameMeter } from '../model/changes';
-import type { Artic, Bar, Barline, Clef, Dynamic, DurBase, Duration, Grace, Jump, KeySig, MeasureMeta, Meter, MusicEvent, NoteEvent, Ornament, Pitch, Project, Step, TupletRef } from '../model/types';
+import type { Artic, Bar, Barline, Clef, Dynamic, DurBase, Duration, Grace, Jump, KeySig, MeasureMeta, Meter, MusicEvent, NoteEvent, Ornament, Pitch, Project, Staff, Step, TupletRef } from '../model/types';
+import { calgiById, guessCalgi, musicXmlTranspose, staffTranspose } from '../model/calgi';
+import { transposeProject } from '../model/transpose';
 import { createProject } from '../model/factory';
 import { layoutOf, staffNames } from '../model/staves';
 
@@ -111,7 +113,13 @@ function pitchXml(pt: Pitch, seen: Map<string, string>, fifths: number): { pitch
 }
 
 /** Bir partinin ölçüleri (partinin bütün porteleri). */
-function measuresXml(p: Project, withTempo = true): string {
+function transposeXml(shift: number): string {
+  const t = musicXmlTranspose(shift);
+  return `<transpose><diatonic>${t.diatonic}</diatonic><chromatic>${t.chromatic}</chromatic>${t.octave ? `<octave-change>${t.octave}</octave-change>` : ''}</transpose>`;
+}
+
+/** `shift`: partinin yazılı perde kayması; perdeler yazılı perdeyle, <transpose> ile birlikte yazılır. */
+function measuresXml(p: Project, withTempo = true, shift = 0): string {
   const meters = metersOf(p);
   const keys = keysOf(p);
   const nStaves = p.staves.length;
@@ -136,7 +144,7 @@ function measuresXml(p: Project, withTempo = true): string {
         .join('');
       parts.push(
         `<attributes><divisions>${TICKS_PER_QUARTER}</divisions>${keyXml(p.key)}${timeXml(m)}` +
-          `${nStaves > 1 ? `<staves>${nStaves}</staves>` : ''}${clefs}</attributes>`,
+          `${nStaves > 1 ? `<staves>${nStaves}</staves>` : ''}${clefs}${shift ? transposeXml(shift) : ''}</attributes>`,
       );
       if (withTempo) parts.push(tempoXml(p.tempo));
     } else if (meta.key || meta.meter) {
@@ -257,15 +265,18 @@ function measuresXml(p: Project, withTempo = true): string {
  * MusicXML 4.0. Tek porte ve piyano tek partidir (piyano: iki porteli); topluluk partisyonunda her porte
  * ayrı partidir (adıyla) — MuseScore vb. programlarda partiler ayrı çalgı olarak açılır.
  */
-export function toMusicXml(p: Project): string {
+export function toMusicXml(p: Project, shifts: number[] = p.staves.map(staffTranspose)): string {
   const ensemble = layoutOf(p) === 'ensemble';
   const names = staffNames(p);
+  // Transpoze eden çalgı: parti yazılı perdeyle ve <transpose> ile yazılır (MuseScore, Sibelius, Finale böyle bekler).
+  const written = (staves: Staff[], s: number) => (s ? transposeProject({ ...p, staves }, s) : { ...p, staves });
+  const solo = calgiById(p.staves[0].calgi);
   const partList = ensemble
     ? p.staves.map((_, i) => `<score-part id="P${i + 1}"><part-name>${esc(names[i])}</part-name></score-part>`).join('')
-    : `<score-part id="P1"><part-name>${esc(p.title || 'Ezgi')}</part-name></score-part>`;
+    : `<score-part id="P1"><part-name>${esc(solo && solo.id !== 'ozel' ? solo.name : p.title || 'Ezgi')}</part-name></score-part>`;
   const body = ensemble
-    ? p.staves.map((st, i) => `<part id="P${i + 1}">${measuresXml({ ...p, staves: [st] }, i === 0)}</part>`).join('\n')
-    : `<part id="P1">${measuresXml(p)}</part>`;
+    ? p.staves.map((st, i) => `<part id="P${i + 1}">${measuresXml(written([st], shifts[i] ?? 0), i === 0, shifts[i] ?? 0)}</part>`).join('\n')
+    : `<part id="P1">${measuresXml(written(p.staves, shifts[0] ?? 0), true, shifts[0] ?? 0)}</part>`;
   return [
     '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
     '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">',
@@ -306,14 +317,54 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
   const doc = parse(xml);
   const root = doc.documentElement;
   if (!root || root.nodeName !== 'score-partwise') throw new Error('Bu bir MusicXML (score-partwise) dosyası değil. Sıkıştırılmış .mxl dosyaları henüz açılamıyor.');
-  const warnings: string[] = [];
   const parts = kids(root, 'part');
   if (!parts.length) throw new Error('Dosyada parti yok');
-  if (parts.length > 1) warnings.push(`Dosyada ${parts.length} parti var; yalnız ilki alındı.`);
   const title = txt(kid(root, 'work'), 'work-title') ?? txt(root, 'movement-title') ?? 'İçe aktarılan eser';
   const ident = kid(root, 'identification');
   const composer = ident ? (kids(ident, 'creator').find((c) => c.getAttribute('type') === 'composer')?.textContent?.trim() ?? '') : '';
+  const partList = kid(root, 'part-list');
+  const nameOf = new Map((partList ? kids(partList, 'score-part') : []).map((sp) => [sp.getAttribute('id') ?? '', txt(sp, 'part-name') ?? '']));
+  const reads = parts.slice(0, MAX_PARTS).map((el) => readPart(el, title, composer));
+  const warnings = [...new Set(reads.flatMap((r) => r.warnings))];
+  if (parts.length > MAX_PARTS) warnings.push(`Dosyada ${parts.length} parti var; ilk ${MAX_PARTS} parti alındı.`);
+  const fixedBars = [...new Set(reads.flatMap((r) => r.fixedBars))].sort((a, b) => a - b);
+  // Transpoze eden çalgının partisi yazılı perdededir: konser perdesine çevrilir, çalgı porteye yazılır.
+  const concert = reads.map((r, i) => {
+    const pr = r.transpose ? transposeProject(r.project, -r.transpose) : r.project;
+    // Tek partili dosyada parti adı çoğu kez eser adıdır: çalgı yalnız transpozeden çıkarılır.
+    const guess = r.transpose || reads.length > 1 ? guessCalgi(nameOf.get(parts[i].getAttribute('id') ?? '') ?? '', r.transpose) : {};
+    return { ...pr, staves: pr.staves.map((st) => ({ ...st, ...guess })) };
+  });
+  if (concert.length === 1) return { project: concert[0], fixedBars, warnings };
+  // Partisyon: ölçü bilgileri ilk partiden; öbür partilerin porteleri ölçü sayısına uydurulur, parti adıyla eklenir.
+  const base = concert[0];
+  const meters = metersOf(base);
+  const fit = (bars: Bar[]) => meters.map((m, i) => bars[i] ?? emptyBar(m));
+  const staves = concert.flatMap((c, i) => {
+    const name = nameOf.get(parts[i].getAttribute('id') ?? '') || `${i + 1}. parti`;
+    return c.staves.map((st, k) => ({
+      ...st,
+      name: c.staves.length > 1 ? `${name} ${k + 1}` : name,
+      voices: st.voices.map((v) => ({ ...v, bars: fit(v.bars) })),
+    }));
+  });
+  return { project: { ...base, staves }, fixedBars, warnings };
+}
 
+/** Bir partide en çok bu kadar parti okunur (büyük orkestra partisyonları telefonda ağırlaşır). */
+const MAX_PARTS = 16;
+
+interface PartRead {
+  project: Project;
+  fixedBars: number[];
+  warnings: string[];
+  /** Partinin yazılı perde kayması (yazılan − duyulan, yarım ton); <transpose> yoksa 0. */
+  transpose: number;
+}
+
+function readPart(part: El, title: string, composer: string): PartRead {
+  const warnings: string[] = [];
+  let transpose = 0;
   let divisions = 1;
   let meter: Meter = { count: 4, unit: 4, groups: [1, 1, 1, 1] };
   let fifths = 0;
@@ -344,7 +395,7 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
   const aeuBySmufl = new Map(AEU_ACCIDENTALS.map((a) => [a.smufl, a.aeu]));
   const staffOfEl = (el: El) => Math.max(0, Math.min(1, Number(txt(el, 'staff') ?? 1) - 1));
 
-  kids(parts[0], 'measure').forEach((mEl, mi) => {
+  kids(part, 'measure').forEach((mEl, mi) => {
     const meta = newMeasureMeta();
     if (openEnding) meta.ending = openEnding;
     const events: MusicEvent[][][] = [
@@ -379,6 +430,13 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
             if (mi === 0) meter = next;
             else if (curMeter && !sameMeter(next, curMeter)) meta.meter = next;
             curMeter = next;
+          }
+          const tr = kid(el, 'transpose');
+          if (tr && mi === 0) {
+            // MusicXML: duyulan = yazılan + chromatic + 12 × octave-change.
+            const c = Number(txt(tr, 'chromatic') ?? 0);
+            const o = Number(txt(tr, 'octave-change') ?? 0);
+            if (Number.isFinite(c) && Number.isFinite(o)) transpose = -(c + 12 * o) || 0;
           }
           const st = txt(el, 'staves');
           if (st && mi === 0) {
@@ -641,5 +699,6 @@ export function fromMusicXml(xml: string, parse: (s: string) => Document = (s) =
     project: { ...p, key: { fifths, mode }, tempo, measures: metas.length ? metas : p.measures, staves },
     fixedBars,
     warnings,
+    transpose,
   };
 }

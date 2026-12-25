@@ -157,8 +157,8 @@ describe('eser içinde usul, ton ve tempo değişimi', () => {
     expect(svg).toContain('font-family="Leipzig"'); // tempo yazısındaki dörtlük simgesi
     expect(svg).toContain('class="tempo');
     const lines = projectToMeiLines(p, 2);
-    expect(lines[1].mei).toContain('key.sig="3f" meter.count="3"');
-    expect(lines[1].mei).not.toContain('<scoreDef keysig');
+    expect(lines[1].mei).toContain('keysig="3f" meter.count="3"');
+    expect(lines[1].mei).not.toMatch(/<scoreDef keysig[^>]*\/>/);
   });
 
   it('MusicXML gidiş-dönüş: usul, ton ve tempo değişimi', () => {

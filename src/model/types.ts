@@ -119,6 +119,15 @@ export interface Staff {
   clef: Clef;
   /** Parti adı (topluluk partisyonunda: Keman I, Viyola…). Yoksa düzene göre ad verilir. */
   name?: string;
+  /** Çalgı (model/calgi kimliği). Transpoze eden çalgılarda yazılı perde buradan çıkar. */
+  calgi?: string;
+  /** Yalnız "Özel aralık" çalgısında: yazılan = duyulan + bu kadar yarım ton (−24…+24). */
+  transpose?: number;
+  /**
+   * Yalnız ekrandaki görünümde (asla kaydedilmez): porte bu kadar yarım ton kaydırılmış, yazılı
+   * perdeyle gösteriliyor. Kendi tonu `transposeKey(konser tonu, shift)`.
+   */
+  shift?: number;
   voices: Voice[];
 }
 

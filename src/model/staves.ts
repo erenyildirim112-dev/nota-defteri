@@ -2,6 +2,7 @@
  * Porte düzeni: tek porte (ezgi), piyano (sağ el Sol anahtarı + sol el Fa anahtarı, akolat) ya da
  * topluluk (adlandırılmış partiler, köşeli ayraç: yaylı dörtlüsü, koro… — sesten nota üretir).
  */
+import { calgiById } from './calgi';
 import { metersOf } from './changes';
 import { emptyBar } from './factory';
 import { newId } from './id';
@@ -13,7 +14,7 @@ export const layoutOf = (p: Project): Layout =>
   p.staves.length > 2 || p.staves.some((s) => s.name) ? 'ensemble' : p.staves.length > 1 ? 'piano' : 'single';
 
 export function staffNames(p: Project): string[] {
-  if (layoutOf(p) === 'ensemble') return p.staves.map((s, i) => s.name ?? `${i + 1}. parti`);
+  if (layoutOf(p) === 'ensemble') return p.staves.map((s, i) => s.name ?? (s.calgi && s.calgi !== 'ozel' ? calgiById(s.calgi)?.name : undefined) ?? `${i + 1}. parti`);
   return p.staves.length > 1 ? ['Sağ el', 'Sol el'] : ['Ezgi'];
 }
 

@@ -32,6 +32,7 @@ tests/e2e/      Playwright
 - **Süre birimi:** birlik = 1920 tick (dörtlük = 480, MIDI 480 PPQ). 2, 3 ve 5'e bölünür; triole/beşleme tam sayı kalır.
 - **Model:** eser → porte → ses → ölçü içeriği → olay. Ölçü çizgileri gibi tüm portelerde ortak bilgiler `project.measures` içinde.
 - **Perde yazımı** modelde duyulduğu gibi (harf + oktav + değiştirici); armatür ve ölçü içi değiştirici gösterimi çizimde hesaplanır.
+- **Transpoze eden çalgılar:** eser her zaman konser (duyulan) perdesinde saklanır. Portenin çalgısı (`staff.calgi`) yalnız yazılı perdeyi belirler. Yazılı görünüm bir çeviridir (`src/model/yazili.ts`): düzenleme görünümde yapılır, sonra konser perdesine geri çevrilir.
 - **Satır kesimi:** her N ölçüde MEI `<sb/>`; sayfa genişliği kapsayıcıya eşit, porte taşmaz.
 - **Verovio** ≈8 MB (WASM gömülü) → Web Worker'da; Worker açılamazsa (bazı iOS/kum havuzu ortamları) ana iş parçacığında çizer. Kullanılan kopya ilk kullanımda çevrimdışı önbelleğe alınır.
 - **Nota girişi** `src/model/edit.ts` (saf fonksiyonlar): üzerine yazma, ölçü taşmasında bağla bölme, esleri usule göre yeniden bölme, anlamsız bağları temizleme.
@@ -395,3 +396,53 @@ tests/e2e/      Playwright
   - Sahne modunda görünür, baskıya girmez.
 - **Erişilebilirlik:** her nota satırı ekran okuyucuya ölçü ölçü okunur (“1. ölçü: Do4 dörtlük (akor C), …”).
 - **Hakkında ve lisanslar:** alt bilgideki bağlantı; sürüm, gizlilik notları ve açık kaynak bileşenlerin lisansları (Verovio LGPL-3.0, Leipzig OFL, FluidR3_GM CC BY 3.0, Basic Pitch / TF.js / Dexie Apache-2.0, React / jsPDF / Zod MIT).
+
+### Enstrümanlar arası transpoze sistemi
+- **Çalgı kataloğu** (`src/model/calgi.ts`), aileye göre:
+  - flüt, pikolo, obua, İngiliz kornosu;
+  - klarnet (Si♭, La, Mi♭, Sol) ve bas klarnet, fagot;
+  - soprano, alto, tenor ve bariton saksafon;
+  - trompet (Si♭, Do), kornet, flugelhorn, korno (Fa), trombon, öfonyum, tuba;
+  - keman, viyola, viyolonsel, kontrbas;
+  - piyano, klavye, akordeon, gitar, bas gitar;
+  - ses (soprano … bas);
+  - **özel aralık** (yazılan − duyulan, ±24 yarım ton).
+
+  Her çalgının aralığı, anahtarı ve rahat ses alanı kayıtlıdır. Oktav çalgıları da buna dahildir (gitar, kontrbas, pikolo, tenor ses).
+- **Porteye çalgı:** Eser ayarları → **Çalgı** (partisyonda imlecin bulunduğu porte için). Açıklama satırı aralığı söyler, ör. "Yazılan, duyulandan büyük altılı yukarı (yazılı Do = Mi♭)". Anahtar çalgıya göre ayarlanır (viyola Do, viyolonsel Fa…).
+  - Portede nota varsa sorulur: **"Bu notaları kâğıttan (yazılı perdeyle) mi girdiniz?"**
+    - **Evet:** kâğıttaki notalar aynı kalır, duyulan perde düzeltilir. Tek porteli eserde ton da birlikte kayar.
+    - **Hayır:** notalar duyulduğu gibi kalır.
+- **Perde gösterimi** (Eser ayarları ve notanın üstündeki şerit):
+  - **Konser perdesi:** duyulduğu gibi. Oktav çalgıları alışılmış oktavlarında kalır.
+  - **Yazılı perde:** her porte kendi çalgısının notasıyla, kendi armatürüyle. Örnek: Fa majör bando eserinde klarnet Sol, alto saksafon Re, korno Do majör. Akor sembolleri de çevrilir.
+  - **Bütün eser şu çalgı için:** ör. "Si♭ trompet için yaz". Eser o çalgının yazılı perdesinde gösterilir. 8vb / 8va ile oktav seçilir; ilk değer, notaların çalgının ses alanına en çok sığdığı oktavdır.
+  - Seçim cihazda hatırlanır.
+- **Her görünümde düzenleme açık.** Eskiden parti görünümünde nota girişi kapanıyordu. Artık yazılı perdede yazılan, dokunulan ve ▲ ▼ ile değişen her nota konser perdesine çevrilerek saklanır.
+  - Uzak tonlarda yazım bozulmaz: dokunulmayan notaların konser yazımı aynen korunur (Do5 Si♯4'e dönmez).
+  - Yazılı perdede seçilen ton değişimi konser tonuna çevrilerek kaydedilir.
+- **Ses aralığı uyarısı:** çalgının rahat aralığı dışındaki notalar kırmızı gösterilir. Notanın üstündeki şeritte sayıları ve ölçüleri yazar; **İlkine git** ile o ölçüye gidilir.
+- **Dışa aktarma:**
+  - PDF / PNG ekrandaki gösterimle çıkar.
+  - **Partiler (N PDF)** her çalgının yazılı perdesiyle çıkar.
+  - **MusicXML** her partiyi yazılı perdede, `<transpose>` öğesiyle yazar; Finale, MuseScore ve Sibelius doğru duyar.
+  - MIDI, çalma ve paylaşım bağlantısı her zaman duyulduğu gibidir.
+- **MusicXML içe aktarma:**
+  - Artık bütün partiler alınır (en fazla 16).
+  - `<transpose>` okunur ve notalar konser perdesine çevrilir.
+  - Çalgı, parti adından ve aralıktan tahmin edilir ("Tenor" + 14 → tenor saksafon, "Violin I" → keman).
+- **Söyle, yapsın:** yeni işlem `calgi` ("2. porte alto saksafon olsun"). Bu işlem için **Vercel'deki sunucu yeniden yayınlanmalıdır.** "Si♭ trompet için yaz" gibi gösterim istekleri eseri değiştirmez; Perde gösterimine yönlendirilir.
+- **Düzeltilen eski hata:** Verovio 6, MEI 5'te armatürü yalnız `keysig` adıyla okuyor; eski `key.sig` yok sayılıyordu. Bu yüzden armatür hiç çizilmiyordu; tondaki değiştiriciler de çizilmediği için ör. Sol majörde Fa♯ notası Fa gibi görünüyordu (La minör / Do majör örnek ezgide fark edilmiyordu). Artık bütün armatürler çizilir. Partisyonda her porte kendi armatürünü alır; eser içindeki ton değişimi de porte porte yazılır.
+- Testler:
+  - Birim (21, `tests/unit/calgi.test.ts`):
+    - katalog ve aralık metinleri;
+    - **her çalgı × 13 ton** için gidiş-dönüş (konser → yazılı → konser birebir);
+    - yazılı perdede harf girişi ve ton değişimi;
+    - oktav seçimi, aralık uyarısı, kâğıttan girme;
+    - MusicXML tek ve 5 partili gidiş-dönüş;
+    - Verovio'da armatür ve porte başına değiştirici.
+  - Uçtan uca (`tests/e2e/transpoze.spec.ts`):
+    - alto saksafon yazılı perdede düzenleme ve hatırlama;
+    - Si♭ klarnet kâğıttan girme;
+    - pikolo aralık uyarısı;
+    - MusicXML `<transpose>`.

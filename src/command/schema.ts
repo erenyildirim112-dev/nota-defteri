@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CALGILAR } from '../model/calgi';
 
 /**
  * Doğal dille düzenleme: modelin döndürdüğü işlem listesi. Ölçü numaraları 1'den başlar, vuruşlar 1'den
@@ -15,7 +16,13 @@ export const OpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('meter'), bar, count: z.number().int(), unit: z.number().int().describe('2, 4, 8 ya da 16') }),
   z.object({ op: z.literal('title'), text: z.string() }),
   z.object({ op: z.literal('composer'), text: z.string() }),
-  z.object({ op: z.literal('instrument'), id: z.enum(['piyano', 'klavye', 'yayli', 'flut', 'klarnet', 'saksafon']) }),
+  z.object({ op: z.literal('instrument'), id: z.enum(['piyano', 'klavye', 'yayli', 'flut', 'klarnet', 'saksafon']).describe('Çalma sesi') }),
+  z.object({
+    op: z.literal('calgi'),
+    staff,
+    id: z.enum(CALGILAR.filter((c) => c.id !== 'ozel').map((c) => c.id) as [string, ...string[]]).describe('Portenin çalgısı (transpoze eden çalgıda yazılı perde buradan çıkar; konser = belirtilmemiş)'),
+    keep: z.enum(['sounding', 'written']).describe('sounding: notalar duyulduğu gibi kalır (olağan). written: notalar o çalgının kâğıdından yazılmıştı, kâğıttaki gibi kalsın'),
+  }),
   z.object({ op: z.literal('artic'), from: bar, to: bar, staff, artic: z.enum(['stacc', 'ten', 'acc', 'marc', 'ferm', 'down', 'up', 'harm']).describe('Aralıktaki her notaya') }),
   z.object({ op: z.literal('dynamic'), bar, beat, staff, dyn: z.enum(['pp', 'p', 'mp', 'mf', 'f', 'ff', 'sfz', 'fp', 'cresc', 'dim']) }),
   z.object({ op: z.literal('hairpin'), from: bar, to: bar, staff, kind: z.enum(['cresc', 'dim']).describe('Çatal: aralığın ilk notasından son notasına') }),

@@ -18,7 +18,7 @@ const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
 describe('MEI üretimi', () => {
   it('örnek ezgi: değiştirici, bağ, söz, akor, kiriş', () => {
     const mei = projectToMei(sampleProject());
-    expect(mei).toContain('key.sig="0"');
+    expect(mei).toContain('keysig="0"');
     expect(count(mei, /accid="s"/g)).toBeGreaterThan(0); // Sol♯ La minörde işaretli
     expect(mei).toContain('tie="i"');
     expect(mei).toContain('tie="t"');
@@ -47,7 +47,7 @@ describe('MEI üretimi', () => {
     const mei = projectToMei(pr);
     expect(mei).not.toContain('accid="s"');
     expect(mei).toContain('accid.ges="s"');
-    expect(mei).toContain('key.sig="1s"');
+    expect(mei).toContain('keysig="1s"');
   });
 
   it('boş ölçü tam ölçü esi olur; satır başına ölçü sayısı <sb/> ile', () => {

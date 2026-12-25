@@ -109,9 +109,11 @@ describe('yaylı dörtlüsü → partisyon', () => {
     expect(xml).toContain('<part-name>Viyola</part-name>');
     expect(xml).toContain('<sign>C</sign><line>3</line>');
     expect(xml.match(/<sound tempo=/g)?.length).toBe(1);
-    // İçe aktarma ilk partiyi alır ve uyarır (anahtar korunur)
+    // İçe aktarma bütün partileri adlarıyla ve anahtarlarıyla geri okur
     const back = fromMusicXml(xml, parse);
-    expect(back.warnings.join(' ')).toMatch(/4 parti/);
+    expect(back.project.staves.length).toBe(4);
+    expect(staffNames(back.project)).toEqual(staffNames(project));
+    expect(back.project.staves.map((s) => s.clef)).toEqual(project.staves.map((s) => s.clef));
     const mei = projectToMei(project);
     expect(mei).toContain('<label>Keman I</label>');
     expect(mei).toContain('symbol="bracket"');

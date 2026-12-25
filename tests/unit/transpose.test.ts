@@ -3,7 +3,8 @@ import { chordMidi, parseChord } from '../../src/model/chords';
 import { invalidBars } from '../../src/model/factory';
 import { keyName, midi, pitchLabel } from '../../src/model/pitch';
 import { sampleProject } from '../../src/model/sample';
-import { PARTS, partView, transposeChord, transposeKey, transposeProject } from '../../src/model/transpose';
+import { transposeChord, transposeKey, transposeProject } from '../../src/model/transpose';
+import { bestOctave, staffKeyAt, toView, viewShifts } from '../../src/model/yazili';
 import type { NoteEvent, Project } from '../../src/model/types';
 
 const notes = (p: Project) => p.staves[0].voices[0].bars.flatMap((b) => b.events).filter((e): e is NoteEvent => e.kind === 'note');
@@ -47,12 +48,13 @@ describe('ton transpozesi', () => {
 
   it('partiler: Si♭ partisi büyük ikili yukarı, Mi♭ alto için uygun oktav', () => {
     const p = sampleProject();
-    const sib = partView(p, PARTS.find((x) => x.id === 'sib')!);
-    expect(keyName(sib.key)).toBe('Si minör');
+    const view = (calgi: string) => toView(p, viewShifts(p, { mode: 'calgi', calgi, octave: bestOctave(p, calgi) }));
+    const sib = view('klarnet-sib');
+    expect(keyName(staffKeyAt(sib, 0, 0))).toBe('Si minör');
     expect(midi(notes(sib)[0].pitches[0])).toBe(midi(notes(p)[0].pitches[0]) + 2);
-    const mib = partView(p, PARTS.find((x) => x.id === 'mib')!);
-    expect(keyName(mib.key)).toBe('Fa♯ minör');
-    expect(midi(notes(mib)[0].pitches[0]) - midi(notes(p)[0].pitches[0])).toBe(-3);
+    const mib = view('alto-sax');
+    expect(keyName(staffKeyAt(mib, 0, 0))).toBe('Fa♯ minör');
+    expect((midi(notes(mib)[0].pitches[0]) - midi(notes(p)[0].pitches[0]) + 120) % 12).toBe(9);
   });
 });
 

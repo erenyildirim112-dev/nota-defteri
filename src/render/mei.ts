@@ -1,6 +1,7 @@
 import { keysOf, metersOf } from '../model/changes';
 import { eventTicks, groupBoundaries, measureTicks, TICKS_PER_QUARTER, usesGroupSplit } from '../model/duration';
 import { layoutOf, staffNames } from '../model/staves';
+import { staffKeysOf } from '../model/yazili';
 import { aeuInfo, keyAlter } from '../model/pitch';
 import type { Bar, Barline, Dynamic, Grace, Jump, KeySig, MeasureMeta, Meter, MusicEvent, NoteEvent, Ornament, Pitch, Project } from '../model/types';
 
@@ -224,15 +225,26 @@ function meterAttrs(m: Meter): string {
   return `meter.count="${count}" meter.unit="${m.unit}"`;
 }
 
+/** Armatür (MEI 5 adı: keysig). Verovio 6, MEI 5 belgesinde eski `key.sig` adını okumuyor: baştaki armatür çizilmiyordu. */
 function keyAttr(fifths: number): string {
-  if (fifths === 0) return 'key.sig="0"';
-  return `key.sig="${Math.abs(fifths)}${fifths > 0 ? 's' : 'f'}"`;
+  if (fifths === 0) return 'keysig="0"';
+  return `keysig="${Math.abs(fifths)}${fifths > 0 ? 's' : 'f'}"`;
 }
 
-/** Eser ortasındaki usul/ton değişimi. Verovio ara scoreDef'te tonu yalnız MEI 5 adıyla (keysig) okur. */
-function inlineScoreDef(m: MeasureMeta): string {
-  const key = m.key ? ` ${keyAttr(m.key.fifths).replace('key.sig', 'keysig')}` : '';
-  return `<scoreDef${key}${m.meter ? ` ${meterAttrs(m.meter)}` : ''}/>`;
+const keysigAttr = keyAttr;
+
+/**
+ * Eser ortasındaki usul/ton değişimi.
+ * Yazılı perdede (porteler farklı tonda) ton değişimi porte porte staffDef ile yazılır.
+ */
+function inlineScoreDef(project: Project, doc: Doc, i: number): string {
+  const m = project.measures[i];
+  const perStaff = !!m.key && project.staves.some((st) => st.shift);
+  const key = m.key && !perStaff ? ` ${keysigAttr(m.key.fifths)}` : '';
+  const meter = m.meter ? ` ${meterAttrs(m.meter)}` : '';
+  if (!perStaff) return `<scoreDef${key}${meter}/>`;
+  const defs = project.staves.map((_, si) => `<staffDef n="${si + 1}" ${keysigAttr(doc.staffKeys[si][i].fifths)}/>`).join('');
+  return `<scoreDef${meter}><staffGrp>${defs}</staffGrp></scoreDef>`;
 }
 
 export interface MeiLine {
@@ -271,7 +283,7 @@ export function measureNeed(bar: Bar, meter: Meter): number {
 /** Satır başındaki anahtar + armatür + usul genişliği (yaklaşık; eserdeki en kalabalık armatüre göre). */
 export function headerUnits(project: Project): number {
   const label = layoutOf(project) === 'ensemble' ? Math.max(...staffNames(project).map((n) => n.length)) * 0.8 + 1.5 : 0;
-  const fifths = Math.max(Math.abs(project.key.fifths), ...project.measures.map((m) => Math.abs(m.key?.fifths ?? 0)));
+  const fifths = Math.max(0, ...staffKeysOf(project).flatMap((ks) => ks.map((k) => Math.abs(k.fifths))));
   return (3.6 + fifths * 0.9 + 2.0 + label) * SPACE;
 }
 
@@ -384,10 +396,12 @@ function spanXml(spans: Span[], first: number, last: number, meters: Meter[]): M
 interface Doc {
   meters: Meter[];
   keys: KeySig[];
+  /** Porte başına ölçü ölçü ton (yazılı perdede portelerin tonu farklı olabilir). */
+  staffKeys: KeySig[][];
   spans: Span[];
 }
 
-const docOf = (project: Project): Doc => ({ meters: metersOf(project), keys: keysOf(project), spans: spansOf(project) });
+const docOf = (project: Project): Doc => ({ meters: metersOf(project), keys: keysOf(project), staffKeys: staffKeysOf(project), spans: spansOf(project) });
 
 /** Ölçünün tüm portelerinde tam ölçü esi var mı. */
 function emptyEverywhere(project: Project, doc: Doc, i: number): boolean {
@@ -427,11 +441,11 @@ function unitsOf(project: Project, doc: Doc, multiRest: boolean): { first: numbe
 }
 
 function measureXmls(project: Project, doc: Doc, lines: [number, number][]): string[] {
-  const { meters, keys } = doc;
+  const { meters, staffKeys } = doc;
   const ctxs: Ctx[][] = project.staves.map((st, si) =>
     st.voices.map(() => ({
       staffN: si + 1,
-      acc: new AccidentalState(project.key.fifths),
+      acc: new AccidentalState(doc.staffKeys[si][0]?.fifths ?? project.key.fifths),
       tieIn: false,
       lyricOpen: [],
       harms: [],
@@ -454,7 +468,7 @@ function measureXmls(project: Project, doc: Doc, lines: [number, number][]): str
             if (vi > 0 && !bar.events.some((e) => e.kind === 'note')) return '';
             const ctx = ctxs[si][vi];
             // Değiştiriciler porte başına izlenir: iki ses aynı ölçü durumunu paylaşır.
-            ctx.acc = vi === 0 ? new AccidentalState(keys[i].fifths) : ctxs[si][0].acc;
+            ctx.acc = vi === 0 ? new AccidentalState(staffKeys[si][i].fifths) : ctxs[si][0].acc;
             ctx.harms = [];
             ctx.beatsPlusOne = meter.count + 1;
             if (lineStarts.has(i)) ctx.tieIn = false;
@@ -472,7 +486,7 @@ function measureXmls(project: Project, doc: Doc, lines: [number, number][]): str
     // Satır ortasındaki usul/ton değişimi ölçüden önce yeni scoreDef ile yazılır (satır başında belge başlığı taşır).
     const change =
       i > 0 && !lineStarts.has(i) && (meta.meter || meta.key)
-        ? inlineScoreDef(meta)
+        ? inlineScoreDef(project, doc, i)
         : '';
     return `${change}<measure xml:id="${meta.id}" n="${i + 1}"${left}${right}>${staffXml}${controls.join('')}${(spanAt.get(i) ?? []).join('')}${measureMarks(meta, meter, i)}</measure>`;
   });
@@ -485,7 +499,7 @@ function multiRestXml(project: Project, doc: Doc, first: number, count: number):
   const staves = project.staves.map((_, si) => `<staff n="${si + 1}"><layer n="1"><multiRest num="${count}"/></layer></staff>`).join('');
   const left = a.left ? ' left="rptstart"' : '';
   const right = z.right !== 'single' ? ` right="${BARLINE[z.right]}"` : '';
-  const change = first > 0 && (a.meter || a.key) ? inlineScoreDef(a) : '';
+  const change = first > 0 && (a.meter || a.key) ? inlineScoreDef(project, doc, first) : '';
   const marks = measureMarks({ ...a, jump: z.jump }, doc.meters[first], first);
   return `${change}<measure xml:id="${a.id}" n="${first + 1}"${left}${right}>${staves}${marks}</measure>`;
 }
@@ -512,13 +526,14 @@ function assemble(project: Project, xs: string[], from: number, to: number, betw
   return out.join('');
 }
 
-function wrap(project: Project, section: string, abbr = false, meter: Meter = project.meter, key: KeySig = project.key): string {
+function wrap(project: Project, section: string, abbr = false, meter: Meter = project.meter, key: KeySig = project.key, staffKeys?: KeySig[]): string {
   const clefOf = (c: string) => (c === 'F' ? 'clef.shape="F" clef.line="4"' : c === 'C' ? 'clef.shape="C" clef.line="3"' : 'clef.shape="G" clef.line="2"');
   const ensemble = layoutOf(project) === 'ensemble';
   const names = staffNames(project);
   const defs = project.staves
     .map((st, si) => {
-      const attrs = `n="${si + 1}" lines="5" ${clefOf(st.clef)}`;
+      const own = staffKeys?.[si];
+      const attrs = `n="${si + 1}" lines="5" ${clefOf(st.clef)}${own && own.fifths !== key.fifths ? ` ${keysigAttr(own.fifths)}` : ''}`;
       return ensemble ? `<staffDef ${attrs}><label>${esc(abbr ? abbreviate(names[si]) : names[si])}</label></staffDef>` : `<staffDef ${attrs}/>`;
     })
     .join('');
@@ -569,10 +584,10 @@ export function projectToMei(project: Project, opts: MeiOptions = {}): string {
       out += assemble(project, xs, u.first, units[j - 1].first + 1, brk);
       k = j;
     }
-    return wrap(project, out);
+    return wrap(project, out, false, project.meter, project.key, doc.staffKeys.map((ks) => ks[0]));
   }
   const xs = measureXmls(project, doc, [[0, n - 1]]);
-  return wrap(project, assemble(project, xs, 0, xs.length, (i) => (perLine && i > 0 && i % perLine === 0 ? '<sb/>' : '')));
+  return wrap(project, assemble(project, xs, 0, xs.length, (i) => (perLine && i > 0 && i % perLine === 0 ? '<sb/>' : '')), false, project.meter, project.key, doc.staffKeys.map((ks) => ks[0]));
 }
 
 /**
@@ -598,11 +613,12 @@ export function projectToMeiLines(project: Project, perLine: number, opts: { pad
     for (let b = i; b <= last; b++) {
       const meta = project.measures[b];
       // Satır ortasındaki usul/ton değişimi işaret için yer ister.
-      const extra = b > i && (meta.meter || meta.key) ? (2.2 + Math.abs(meta.key?.fifths ?? 0) * 0.9) * SPACE : 0;
+      const kf = meta.key ? Math.max(...doc.staffKeys.map((ks) => Math.abs(ks[b].fifths))) : 0;
+      const extra = b > i && (meta.meter || meta.key) ? (2.2 + kf * 0.9) * SPACE : 0;
       for (const st of project.staves) for (const v of st.voices) if (v.bars[b]) need = Math.max(need, measureNeed(v.bars[b], doc.meters[b]) + extra);
     }
     // Baştaki <sb/>: Verovio "kodlanmış kesme" kipinde kalsın ve satırı tek sistemde sayfa genişliğine sığdırsın.
-    lines.push({ first: i, count, need, mei: wrap(project, '<sb/>' + assemble(project, xs, i, i + count) + pad, i > 0, doc.meters[i], doc.keys[i]) });
+    lines.push({ first: i, count, need, mei: wrap(project, '<sb/>' + assemble(project, xs, i, i + count) + pad, i > 0, doc.meters[i], doc.keys[i], doc.staffKeys.map((ks) => ks[i])) });
   }
   return lines;
 }

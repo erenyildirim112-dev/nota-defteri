@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { keyAt, meterAt, sameKey, sameMeter, tempoAt } from '../model/changes';
+import { meterAt, sameKey, sameMeter, tempoAt } from '../model/changes';
+import { staffKeyAt } from '../model/yazili';
 import { METER_OPTIONS, meterId } from '../model/meter';
 import { AEU_ACCIDENTALS, KEY_OPTIONS, SOLFEGE } from '../model/pitch';
 import { JUMP_TEXT } from '../render/mei';
@@ -303,10 +304,12 @@ function MeasurePanel({ project, ed, onCommand, B }: { project: Project; ed: Edi
   const meta = project.measures[bar];
   const range = ed.range;
   const m = meterAt(project, bar);
-  const k = keyAt(project, bar);
+  // Yazılı perde görünümünde portenin yazılı tonu gösterilir (seçim konser tonuna çevrilerek saklanır).
+  const staff = ed.pos.staff ?? 0;
+  const k = staffKeyAt(project, staff, bar);
   const t = tempoAt(project, bar);
   const prevM = bar > 0 ? meterAt(project, bar - 1) : null;
-  const prevK = bar > 0 ? keyAt(project, bar - 1) : null;
+  const prevK = bar > 0 ? staffKeyAt(project, staff, bar - 1) : null;
   const n = range ? Math.abs(range.to - range.from) + 1 : 0;
   const [note, setNote] = useState(meta?.note ?? '');
   return (

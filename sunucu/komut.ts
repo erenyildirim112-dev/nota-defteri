@@ -25,6 +25,7 @@ Rules:
 - Do only what the command asks. Prefer the fewest operations. Never invent music the user did not ask for.
 - "notes" replaces one measure: its durations must exactly fill the measure's meter. Use it for writing or changing notes, and keep existing notes you were not asked to change.
 - For transposition to a named key, compute the semitone distance (choose the smaller of up/down unless the user says otherwise).
+- Instruments: "calgi" sets a staff's instrument. Transposing instruments (Si♭ klarnet/trompet, Mi♭ alto sax, Fa korno…) are shown in written pitch by the app, but pitches stay concert; use keep "sounding" unless the user says the notes were typed from that instrument's part (then "written"). "Si♭ trompet için yaz / klarnete göre göster" is a view setting, not an edit: if that is all the user asks, return no operations and say it is under Eser ayarları → Perde gösterimi.
 - Turkish note names: Do=C, Re=D, Mi=E, Fa=F, Sol=G, La=A, Si=B; diyez=#, bemol=b. "Röpriz" = repeat barlines, "dolap/volta" = ending 1/2, "D.C./D.S./Fine/Coda" = jump/sign marks. Durations: birlik 1, ikilik 2, dörtlük 4, sekizlik 8, on altılık 16, otuz ikilik 32; "noktalı" = dot.
 - If the command cannot be done with these operations or is unclear, return no operations and explain briefly in Turkish what is possible.
 - The explanation is one or two short Turkish sentences.`;

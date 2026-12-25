@@ -29,9 +29,11 @@ interface Props {
   pen?: Pen | null;
   onAnnotate?: (a: Annotation) => void;
   onErase?: (index: number) => void;
+  /** Çalgının ses aralığı dışındaki notalar (kırmızı gösterilir). */
+  warnIds?: string[];
 }
 
-export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, zoom = 1, header, pen, onAnnotate, onErase }: Props) {
+export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, zoom = 1, header, pen, onAnnotate, onErase, warnIds }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -133,6 +135,12 @@ export function ScoreView({ project, measuresPerLine, cursor, onTap, playingId, 
           data-render-ms={state ? Math.round(state.ms) : undefined}
           onClick={tap}
         >
+          {!!warnIds?.length && (
+            <style>{`${warnIds
+              .slice(0, 400)
+              .map((id) => `.score [id="${id}"]`)
+              .join(',')}{fill:var(--danger);color:var(--danger)}`}</style>
+          )}
           {playingId && <style>{`.score [id="${playingId}"]{fill:var(--play)!important;color:var(--play)!important}`}</style>}
           {selId && <style>{`.score [id="${selId}"]{fill:var(--sel)!important;color:var(--sel)!important}`}</style>}
           {error ? (

@@ -39,7 +39,9 @@ import { SURUM } from '../surum';
 import { ScoreView } from './ScoreView';
 import { clampPos, getEvent } from '../model/edit';
 import { pitchLabel } from '../model/pitch';
-import { PARTS, partView, transposeKey, transposeProject } from '../model/transpose';
+import { transposeKey, transposeProject } from '../model/transpose';
+import { bestOctave, fromView, hasTransposing, keepWritten, rangeIssues, setStaffCalgi, staffKeyAt, toView, viewShifts, type PitchView } from '../model/yazili';
+import { CALGILAR, calgiById, describeTranspose, FAMILIES, staffRange, staffTranspose } from '../model/calgi';
 import { buildTimeline } from '../play/timeline';
 import type { Meter } from '../model/types';
 import { player } from '../play/player';
@@ -68,6 +70,18 @@ import { layoutOf, setLayout, staffHasNotes, staffNames, type Layout } from '../
 
 const PER_LINE_KEY = 'nota-defteri:satirdaOlcu';
 const ZOOM_KEY = 'nota-defteri:yakinlastirma';
+/** Perde gösterimi (konser / yazılı / bir çalgı için): cihazda hatırlanır. */
+const PV_KEY = 'nota-defteri:perde';
+function readPitchView(): PitchView {
+  try {
+    const v = JSON.parse(localStorage.getItem(PV_KEY) ?? 'null') as PitchView | null;
+    if (v?.mode === 'yazili') return { mode: 'yazili' };
+    if (v?.mode === 'calgi' && calgiById(v.calgi)?.transpose) return { mode: 'calgi', calgi: v.calgi, octave: 0 };
+  } catch {
+    /* bozuk ayar: varsayılan */
+  }
+  return { mode: 'konser' };
+}
 /** Yakınlaştırma basamakları (nota çizim ölçeğinin çarpanı). */
 const ZOOMS = [0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5];
 const stepZoom = (z: number, d: number) => {
@@ -168,12 +182,29 @@ export function App() {
   const [playId, setPlayId] = useState<string | null>(null);
   const [playErr, setPlayErr] = useState<string | null>(null);
   const [playSettings, setPlaySettings] = useState<PlaySettings>(readPlaySettings);
-  const [partId, setPartId] = useState('konser');
-  const part = PARTS.find((x) => x.id === partId) ?? PARTS[0];
-  const view = useMemo(() => (project ? partView(project, part) : null), [project, part]);
-  const partMode = part.semitones !== 0;
+  const [pv, setPvState] = useState<PitchView>(readPitchView);
+  const pvRef = useRef(pv);
+  pvRef.current = pv;
+  const setPv = useCallback((v: PitchView) => {
+    setPvState(v);
+    try {
+      localStorage.setItem(PV_KEY, JSON.stringify({ mode: v.mode, calgi: v.calgi }));
+    } catch {
+      /* ayar yalnız bu oturumda kalır */
+    }
+  }, []);
+  /** Çalgının yazılı perdesinde, porte başına kaydırma (yarım ton). Eser her zaman konser perdesinde saklanır. */
+  const shifts = useMemo(() => (project ? viewShifts(project, pv) : []), [project, pv]);
+  const view = useMemo(() => (project ? toView(project, shifts) : null), [project, shifts]);
+  const [calgiFix, setCalgiFix] = useState<{ staff: number; delta: number; name: string } | null>(null);
   const projectRef = useRef<Project | null>(null);
   projectRef.current = project;
+  // Bir çalgı için gösterimde oktav esere göre seçilir (notalar çalgının ses aralığına düşsün).
+  const projectId = project?.id;
+  useEffect(() => {
+    const p = projectRef.current;
+    if (p) setPvState((v) => (v.mode === 'calgi' && v.calgi ? { ...v, octave: bestOctave(p, v.calgi) } : v));
+  }, [projectId]);
   const playRef = useRef({ playing, settings: playSettings });
   playRef.current = { playing, settings: playSettings };
 
@@ -381,8 +412,10 @@ export function App() {
       const h = history.current;
       const cur = edRef.current;
       if (!h || !cur) return;
-      const r = apply(h.present, cur, cmd);
-      if (r.project !== h.present) change(() => r.project, cmd.type === 'text' ? `text:${cmd.field}` : cmd.type === 'verse' ? `verse:${cmd.verse}` : null);
+      // Yazılı perde görünümünde düzenleme görünüm üstünde yapılır, sonuç konser perdesine çevrilip saklanır.
+      const base = toView(h.present, viewShifts(h.present, pvRef.current));
+      const r = apply(base, cur, cmd);
+      if (r.project !== base) change(() => fromView(r.project), cmd.type === 'text' ? `text:${cmd.field}` : cmd.type === 'verse' ? `verse:${cmd.verse}` : null);
       setEd(r.ed);
       edRef.current = r.ed;
       if (r.message) showToast(r.message);
@@ -483,6 +516,24 @@ export function App() {
   const h = history.current;
   /** Anahtar seçimi imlecin bulunduğu portede. */
   const clefStaff = Math.min(ed.pos.staff ?? 0, project.staves.length - 1);
+  // Transpoze eden çalgılar: gösterim, aralık uyarısı.
+  const transposing = hasTransposing(project);
+  const issues = project.staves.some((st) => st.calgi) ? rangeIssues(project) : [];
+  const staffCalgi = project.staves[clefStaff].calgi ?? 'konser';
+  const clefRange = staffRange(project.staves[clefStaff]);
+  const viewName =
+    pv.mode === 'calgi'
+      ? (calgiById(pv.calgi)?.name ?? '')
+      : pv.mode === 'yazili' && project.staves.length === 1 && shifts[0] % 12 !== 0
+        ? staffCalgi === 'ozel'
+          ? 'Yazılı perde'
+          : (calgiById(staffCalgi)?.name ?? '')
+        : '';
+  const shownKey = view.staves[0]?.shift ? staffKeyAt(view, 0, 0) : view.key;
+  const jumpTo = (bar: number, staff = 0) => {
+    setEd((e) => e && { ...e, active: true, selected: false, pos: staff ? { bar, tick: 0, staff } : { bar, tick: 0 }, last: null });
+    document.querySelectorAll('.score .measure:not([id^="pad-"])')[bar]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
   const meterLabel = METER_OPTIONS.find((o) => o.id === meterId(project.meter))?.label ?? meterId(project.meter);
   const togglePanel = (x: 'eser' | 'paylas') => setPanel((cur) => (cur === x ? null : x));
 
@@ -652,14 +703,93 @@ export function App() {
           <option value="aeu">Türk müziği (AEU koma)</option>
         </select>
       </label>
-      <label>
-        Parti
-        <select value={partId} onChange={(e) => setPartId(e.target.value)}>
-          {PARTS.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
+      <label className="wide">
+        {project.staves.length > 1 ? `Çalgı (${staffNames(project)[clefStaff]})` : 'Çalgı'}
+        <select
+          aria-label="Çalgı"
+          value={staffCalgi}
+          onChange={(e) => {
+            const id = e.target.value;
+            const st = project.staves[clefStaff];
+            const before = staffTranspose(st);
+            const after = id === 'ozel' ? (st.transpose ?? 0) : (calgiById(id)?.transpose ?? 0);
+            change((p) => setStaffCalgi(p, clefStaff, id));
+            setCalgiFix(after !== before && staffHasNotes(project, clefStaff) ? { staff: clefStaff, delta: before - after, name: calgiById(id)?.name ?? 'çalgının' } : null);
+          }}
+        >
+          {FAMILIES.map((f) => (
+            <optgroup key={f} label={f}>
+              {CALGILAR.filter((c) => c.family === f).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
+        </select>
+        <small className="muted" data-testid="calgi-info">
+          {describeTranspose(staffTranspose(project.staves[clefStaff]))}
+          {clefRange ? ` · Ses aralığı (duyulan): ${pitchLabel(fromMidiLabel(clefRange[0]))}–${pitchLabel(fromMidiLabel(clefRange[1]))}` : ''}
+        </small>
+      </label>
+      {staffCalgi === 'ozel' && (
+        <label>
+          Yazılan − duyulan (yarım ton)
+          <input
+            type="number"
+            inputMode="numeric"
+            min={-24}
+            max={24}
+            value={project.staves[clefStaff].transpose ?? 0}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v) && v >= -24 && v <= 24) change((p) => setStaffCalgi(p, clefStaff, 'ozel', 'sounding', v), `ozel:${clefStaff}`);
+            }}
+          />
+        </label>
+      )}
+      {calgiFix && calgiFix.staff === clefStaff && (
+        <div className="calgi-fix wide" role="note">
+          <span>
+            Bu portedeki notaları <strong>{calgiFix.name}</strong> kâğıdından (yazılı perdeyle) mi girdiniz? Öyleyse kâğıttaki notalar aynı kalsın, duyulan perde düzeltilsin.
+          </span>
+          <span className="calgi-fix-btns">
+            <button
+              type="button"
+              onClick={() => {
+                const fx = calgiFix;
+                change((p) => keepWritten(p, fx.staff, fx.delta));
+                setCalgiFix(null);
+              }}
+            >
+              Evet, kâğıttaki gibi kalsın
+            </button>
+            <button type="button" onClick={() => setCalgiFix(null)}>
+              Hayır, duyulduğu gibi
+            </button>
+          </span>
+        </div>
+      )}
+      <label className="wide">
+        Perde gösterimi
+        <select
+          aria-label="Perde gösterimi"
+          value={pv.mode === 'calgi' ? `calgi:${pv.calgi}` : pv.mode}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v.startsWith('calgi:')) setPv({ mode: 'calgi', calgi: v.slice(6), octave: bestOctave(project, v.slice(6)) });
+            else setPv({ mode: v === 'yazili' ? 'yazili' : 'konser' });
+          }}
+        >
+          <option value="konser">Konser perdesi (duyulduğu gibi)</option>
+          <option value="yazili">Yazılı perde (her porte kendi çalgısıyla)</option>
+          <optgroup label="Bütün eser şu çalgı için">
+            {CALGILAR.filter((c) => c.transpose !== 0).map((c) => (
+              <option key={c.id} value={`calgi:${c.id}`}>
+                {c.name}
+              </option>
+            ))}
+          </optgroup>
         </select>
       </label>
       <label>
@@ -732,10 +862,10 @@ export function App() {
     </section>
   );
 
-  const exportPanel = <ExportPanel view={view} partName={partMode ? part.name.split(' ')[0] : ''} perLine={perLine} onImport={(p) => void importProject(p)} />;
-  const selHit = ed.active && ed.selected ? getEvent(project, ed.pos) : null;
-  const chordSugs = selHit && !selHit.e.chord ? suggestChords(project, ed.pos.bar, ed.pos.staff ?? 0, ed.pos.tick).slice(0, 4).map((x) => x.symbol) : [];
-  const selection = !partMode && selHit ? <SelectionFields ev={selHit.e} run={run} chords={chordSugs} /> : null;
+  const exportPanel = <ExportPanel project={project} view={view} pv={pv} partName={viewName} perLine={perLine} onImport={(p) => void importProject(p)} />;
+  const selHit = ed.active && ed.selected ? getEvent(view, ed.pos) : null;
+  const chordSugs = selHit && !selHit.e.chord ? suggestChords(view, ed.pos.bar, ed.pos.staff ?? 0, ed.pos.tick).slice(0, 4).map((x) => x.symbol) : [];
+  const selection = selHit ? <SelectionFields ev={selHit.e} run={run} chords={chordSugs} /> : null;
   const keypad = (
     <Keypad
       dur={ed.dur}
@@ -746,7 +876,7 @@ export function App() {
       aeu={project.system === 'aeu'}
       staves={staffNames(project)}
       staff={ed.pos.staff ?? 0}
-      project={ed.active ? project : undefined}
+      project={ed.active ? view : undefined}
       ed={ed}
     />
   );
@@ -840,7 +970,7 @@ export function App() {
         loading={loadingSound}
         instrument={project.instrument}
         settings={playSettings}
-        fromHere={ed.active && !partMode}
+        fromHere={ed.active}
         error={playErr}
         onToggle={() => void togglePlay()}
         onInstrument={(id) => change((p) => ({ ...p, instrument: id }))}
@@ -881,7 +1011,7 @@ export function App() {
             </p>
           )}
 
-          {!partMode && project.audio && (
+          {project.audio && (
             <AudioTune
               project={project}
               onChange={(st) => {
@@ -898,7 +1028,7 @@ export function App() {
             />
           )}
 
-          {!partMode && project.photo && (
+          {project.photo && (
             <PhotoReport
               project={project}
               onGo={(m) => {
@@ -916,13 +1046,57 @@ export function App() {
             />
           )}
 
-          {partMode && (
-            <p className="part-note" role="note">
-              <strong>{part.name}</strong> partisi gösteriliyor (yazılı perde). Düzenlemek için Eser ayarları → Parti → Konser.
+          {(transposing || pv.mode === 'calgi') && (
+            <div className="pitch-bar" role="group" aria-label="Perde gösterimi">
+              {pv.mode === 'calgi' ? (
+                <>
+                  <span className="pitch-info">
+                    <strong>{viewName}</strong> için yazılı perde. Yazdığınız notalar duyulan perdeye çevrilerek saklanır; çalma duyulduğu gibidir.
+                  </span>
+                  <span className="seg" role="group" aria-label="Oktav">
+                    <button type="button" aria-label="Bir oktav aşağı yaz" disabled={(pv.octave ?? 0) <= -2} onClick={() => setPv({ ...pv, octave: (pv.octave ?? 0) - 1 })}>
+                      8vb
+                    </button>
+                    <button type="button" aria-label="Bir oktav yukarı yaz" disabled={(pv.octave ?? 0) >= 2} onClick={() => setPv({ ...pv, octave: (pv.octave ?? 0) + 1 })}>
+                      8va
+                    </button>
+                  </span>
+                  <button type="button" onClick={() => setPv({ mode: 'konser' })}>
+                    Konser perdesine dön
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="seg">
+                    <button type="button" className={pv.mode === 'konser' ? 'on' : ''} aria-pressed={pv.mode === 'konser'} onClick={() => setPv({ mode: 'konser' })}>
+                      Konser perdesi
+                    </button>
+                    <button type="button" className={pv.mode === 'yazili' ? 'on' : ''} aria-pressed={pv.mode === 'yazili'} onClick={() => setPv({ mode: 'yazili' })}>
+                      Yazılı perde
+                    </button>
+                  </span>
+                  <span className="pitch-info">
+                    {pv.mode === 'yazili'
+                      ? 'Her porte kendi çalgısının notasıyla. Yazdığınız notalar duyulan perdeye çevrilerek saklanır.'
+                      : 'Duyulduğu gibi (konser perdesi). Partiler PDF\'te her çalgının yazılı perdesiyle çıkar.'}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {issues.length > 0 && (
+            <p className="range-note" role="note">
+              <strong>Ses aralığı dışında {issues.length} nota</strong>{' '}
+              ({[...new Set(issues.map((x) => `${project.staves.length > 1 ? (staffNames(project)[x.staff] ?? '') : ''} ${x.bar + 1}. ölçü`.trim()))].slice(0, 4).join(', ')}
+              {new Set(issues.map((x) => `${x.staff}:${x.bar}`)).size > 4 ? '…' : ''}). Kırmızı notalar çalgının rahat çalamayacağı perdede.{' '}
+              <button type="button" className="link" onClick={() => jumpTo(issues[0].bar, issues[0].staff)}>
+                İlkine git
+              </button>
             </p>
           )}
 
-          {pen && !partMode && (
+          {pen && (
             <div className="pen-bar" role="toolbar" aria-label="Kalem">
               {(['red', 'blue', 'gray'] as const).map((c) => (
                 <button key={c} type="button" className={pen === c ? 'on' : ''} aria-pressed={pen === c} aria-label={{ red: 'Kırmızı kalem', blue: 'Mavi kalem', gray: 'Kurşun kalem' }[c]} onClick={() => setPen(c)}>
@@ -953,7 +1127,7 @@ export function App() {
           )}
 
           <ScoreView
-            pen={partMode ? null : pen}
+            pen={pen}
             onAnnotate={(a) => change((p) => ({ ...p, annotations: [...(p.annotations ?? []), a] }))}
             onErase={(i) =>
               change((p) => {
@@ -966,9 +1140,9 @@ export function App() {
             project={view}
             measuresPerLine={perLine}
             zoom={zoom}
-            cursor={partMode ? { ...ed, active: false } : ed}
+            cursor={ed}
+            warnIds={issues.map((x) => x.id)}
             onTap={(hit, shift) => {
-              if (partMode) return;
               // Ölçü seçimi açıkken (ya da ⇧ ile) dokunulan ölçüye kadar genişlet.
               if (ed.range || (shift && ed.active)) run({ type: 'selectTo', bar: hit.pos.bar });
               else run({ type: 'tap', ...hit });
@@ -977,7 +1151,13 @@ export function App() {
             header={
               <header className="page-head">
                 <h1 className="page-title">{project.title || 'Adsız eser'}</h1>
-                {partMode && <p className="page-part">{part.name}</p>}
+                {viewName ? (
+                  <p className="page-part">{viewName}</p>
+                ) : transposing && pv.mode === 'konser' ? (
+                  <p className="page-part">{project.staves.length > 1 ? 'Partisyon konser perdesinde' : 'Konser perdesinde'}</p>
+                ) : transposing && pv.mode === 'yazili' && project.staves.length > 1 ? (
+                  <p className="page-part">Partisyon yazılı perdede</p>
+                ) : null}
                 <div className="page-sub">
                   <span className="page-tempo" aria-label={`Tempo: dakikada ${project.tempo} dörtlük`}>
                     <DurGlyph base={4} size={17} /> = {project.tempo}
@@ -1014,7 +1194,7 @@ export function App() {
                 {exportPanel}
               </section>
             </div>
-            {!partMode && keypad}
+            {keypad}
           </aside>
         )}
       </div>
@@ -1023,15 +1203,11 @@ export function App() {
 
       <footer className="statusbar">
         <span className="sb-pos">
-          {partMode ? (
-            <span className="muted">Parti görünümü: düzenleme kapalı</span>
-          ) : (
-            <Position project={project} ed={ed} />
-          )}
+          <Position project={view} ed={ed} />
         </span>
         <span className="meta-line">
           {project.composer ? `${project.composer} · ` : ''}
-          {keyName(view.key)} · {meterLabel} · ♩={project.tempo}
+          {keyName(shownKey)} · {meterLabel} · ♩={project.tempo}
         </span>
         <span className="zoom" role="group" aria-label="Yakınlaştırma">
           <button type="button" className="icon-btn" aria-label="Uzaklaştır" disabled={zoom <= ZOOMS[0]} onClick={() => setZoom(stepZoom(zoom, -1))}>
@@ -1044,7 +1220,7 @@ export function App() {
         </span>
       </footer>
 
-      {!wide && !partMode && keypad}
+      {!wide && keypad}
 
       {toast && (
         <div className="toast" role="status" aria-live="polite" data-testid="toast">
@@ -1070,6 +1246,7 @@ export function App() {
         <SetlistSheet
           repo={repo.current}
           current={project}
+          pv={pv}
           onStage={(items) => {
             setSetlistOpen(false);
             stopPlay();

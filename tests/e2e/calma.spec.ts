@@ -29,15 +29,16 @@ test('Metronom ayarı hatırlanır', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Metronom' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('Si♭ partisi: tonu yükseltir, düzenleme kapanır; Konser\'e dönünce geri gelir', async ({ page }) => {
+test('Bütün eser Si♭ klarnet için: ton yükselir, düzenleme açık kalır; Konser\'e dönünce geri gelir', async ({ page }) => {
   await ready(page);
   await page.getByRole('button', { name: 'Eser ayarları' }).click();
-  await page.getByRole('combobox', { name: /^Parti/ }).selectOption('sib');
+  await page.getByRole('combobox', { name: 'Perde gösterimi' }).selectOption('calgi:klarnet-sib');
   await expect(page.locator('.meta-line')).toContainText('Si minör');
-  await expect(page.getByRole('toolbar', { name: 'Nota klavyesi' })).toHaveCount(0);
-  await page.getByRole('combobox', { name: /^Parti/ }).selectOption('konser');
-  await expect(page.locator('.meta-line')).toContainText('La minör');
+  await expect(page.locator('.page-part')).toHaveText('Klarnet (Si♭)');
   await expect(page.getByRole('toolbar', { name: 'Nota klavyesi' })).toBeVisible();
+  await page.getByRole('button', { name: 'Konser perdesine dön' }).click();
+  await expect(page.locator('.meta-line')).toContainText('La minör');
+  await expect(page.locator('.page-part')).toHaveCount(0);
 });
 
 test('Transpoze +½: ton adı değişir, geri al eski hale döndürür', async ({ page }) => {

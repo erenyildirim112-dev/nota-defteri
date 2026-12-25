@@ -242,6 +242,34 @@ button:disabled { cursor: default; }
 .notice > span { flex: 1; padding-top: 2px; }
 .notice .icon-btn { width: 32px; height: 32px; }
 .part-note { padding: 8px 12px; font-size: 14px; border-left: 3px solid var(--sel); }
+/* Perde gösterimi (konser / yazılı) ve ses aralığı uyarısı */
+.pitch-bar, .range-note {
+  margin: 0; border-radius: var(--radius); background: var(--chrome); color: var(--ink);
+  border: 1px solid var(--chrome-line); box-shadow: 0 2px 8px -4px var(--page-shadow);
+}
+.pitch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px 6px 10px; border-left: 3px solid var(--sel); font-size: 13.5px; }
+.pitch-bar .pitch-info { flex: 1 1 220px; color: var(--muted); line-height: 1.35; }
+.pitch-bar .pitch-info strong { color: var(--ink); }
+.pitch-bar .seg button { height: 34px; min-width: 0; padding: 0 12px; font-size: 14px; }
+.pitch-bar .seg button.on { background: var(--sel); color: #fff; }
+.pitch-bar > button {
+  height: 34px; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--key-line);
+  background: var(--key); color: var(--ink); font-size: 14px;
+}
+.range-note { padding: 8px 12px; font-size: 13.5px; border-left: 3px solid var(--danger); }
+.range-note strong { color: var(--danger); }
+.range-note .link { border: 0; background: none; padding: 0; color: var(--sel); text-decoration: underline; font: inherit; cursor: pointer; }
+.calgi-fix {
+  display: grid; gap: 6px; padding: 8px 10px; font-size: 13px; color: var(--ink);
+  border-radius: var(--radius); background: var(--sel-soft); border: 1px solid color-mix(in srgb, var(--sel) 35%, transparent);
+}
+.calgi-fix-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.calgi-fix-btns button {
+  min-height: 36px; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--key-line);
+  background: var(--key); color: var(--ink); font-size: 14px;
+}
+.calgi-fix-btns button:first-child { background: var(--sel); color: #fff; border-color: var(--sel); }
+.props small[data-testid='calgi-info'] { font-weight: 400; line-height: 1.35; }
 .tune { padding: 8px; display: grid; gap: 6px; border-left: 3px solid var(--sel); }
 .tune p { margin: 0; }
 .tune-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

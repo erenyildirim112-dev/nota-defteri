@@ -58,7 +58,13 @@ const Measure = z.object({
   rehearsal: str(8).optional(),
   note: str(120).optional(),
 });
-const Staff = z.object({ id, clef: z.enum(['G', 'F', 'C']), name: str(40).optional(), voices: z.array(z.object({ id, bars: z.array(Bar).max(2000) })).min(1).max(2) });
+const Staff = z.object({
+  id,
+  clef: z.enum(['G', 'F', 'C']),
+  name: str(40).optional(),
+  calgi: str(40).optional(),
+  transpose: z.number().int().min(-24).max(24).optional(),
+  voices: z.array(z.object({ id, bars: z.array(Bar).max(2000) })).min(1).max(2) });
 const ProjectSchema = z.object({
   schemaVersion: z.literal(1),
   id,

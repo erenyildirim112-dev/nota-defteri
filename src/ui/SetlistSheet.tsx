@@ -8,6 +8,7 @@ import { fileName, shareOrDownload } from '../io/share';
 import { transposeKey, transposeProject } from '../model/transpose';
 import { keyName } from '../model/pitch';
 import type { Project, Setlist } from '../model/types';
+import { toView, viewShifts, type PitchView } from '../model/yazili';
 import { buildTimeline, clockOf } from '../play/timeline';
 import type { Repository } from '../storage/db';
 import type { StageItem } from './StageView';
@@ -26,24 +27,27 @@ export const clock = (sec: number) => {
   return h ? `${h} sa ${m} dk` : `${m}:${String(r).padStart(2, '0')}`;
 };
 
-/** Listedeki eserlerin sahne/PDF için hazırlanmış hâli (transpoze uygulanmış). */
-export function setItems(list: Setlist, projects: Map<string, Project>): StageItem[] {
+/** Listedeki eserlerin sahne/PDF için hazırlanmış hâli (transpoze ve perde gösterimi uygulanmış). */
+export function setItems(list: Setlist, projects: Map<string, Project>, pv?: PitchView): StageItem[] {
   return list.items.flatMap((it) => {
     const p = projects.get(it.projectId);
     if (!p || p.deletedAt) return [];
-    return [{ project: it.transpose ? transposeProject(p, it.transpose) : p, note: it.note }];
+    const t = it.transpose ? transposeProject(p, it.transpose) : p;
+    return [{ project: pv ? toView(t, viewShifts(t, pv)) : t, note: it.note }];
   });
 }
 
 interface Props {
   repo: Repository;
   current: Project;
+  /** Perde gösterimi (Si♭ çalgı için vb.): sahnede ve PDF'te uygulanır. */
+  pv?: PitchView;
   onStage: (items: StageItem[]) => void;
   onOpen: (p: Project) => void;
   onClose: () => void;
 }
 
-export function SetlistSheet({ repo, current, onStage, onOpen, onClose }: Props) {
+export function SetlistSheet({ repo, current, pv, onStage, onOpen, onClose }: Props) {
   const [lists, setLists] = useState<Setlist[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Map<string, Project>>(new Map());
@@ -64,7 +68,7 @@ export function SetlistSheet({ repo, current, onStage, onOpen, onClose }: Props)
     await repo.saveSetlist({ ...l, updatedAt: Date.now() });
     await reload();
   };
-  const items = useMemo(() => (list ? setItems(list, projects) : []), [list, projects]);
+  const items = useMemo(() => (list ? setItems(list, projects, pv) : []), [list, projects, pv]);
   const durations = useMemo(() => new Map(items.map((it) => [it.project.id, durationOf(it.project)])), [items]);
   const total = [...durations.values()].reduce((a, b) => a + b, 0);
 
