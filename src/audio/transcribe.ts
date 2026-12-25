@@ -11,6 +11,7 @@ import { chooseTempo, gridUnit, phaseOf, trackGrid, type GridNote } from './rhyt
 import { buildEnsemble, cleanPoly, polyphony } from './ensemble';
 import type { PolyNote } from './poly';
 import { applyRoadmap, type RoadmapInfo } from './roadmap';
+import { stemParts, type StemSource } from './stems';
 
 export type OctaveMode = 'auto' | 'heard' | 'up' | 'down';
 
@@ -51,6 +52,8 @@ export interface AudioSettings {
   trafik?: boolean;
   /** Makam: eşit düzenden komaca sapan perdeler AEU koma işaretleriyle yazılır. */
   makam?: boolean;
+  /** Sunucuda ayrılmış şarkıda eşlik partileri (gitar, klavye…) de yazılır. Yok = evet. */
+  eslik?: boolean;
 }
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -73,6 +76,8 @@ export interface AudioSource {
   notes: RawNote[];
   /** Çok sesli çözümleme (bütün sesler); eski kayıtlarda yok. */
   poly?: PolyNote[];
+  /** Sunucuda (sesnota) parçalara ayrılmış şarkı: varsa partiler buradan yazılır. */
+  stems?: StemSource;
   settings: AudioSettings;
 }
 
@@ -97,6 +102,7 @@ export const POLY_THRESHOLD = 1.6;
 
 /** Kaydın nasıl yazılacağı (otomatik seçim çözülmüş). */
 export function resolveKind(src: AudioSource): Exclude<SourceKind, 'auto'> {
+  if (src.stems) return 'ensemble';
   const k = src.settings.kind ?? 'auto';
   if (!src.poly?.length || k === 'melody') return 'melody';
   if (k !== 'auto') return k;
@@ -189,7 +195,8 @@ function withRoadmap(p: Project, s: AudioSettings): { project: Project; info: Ro
 /** Bütün partiler: her parti ayrı porte (adı ve anahtarıyla), hepsi aynı ritim ızgarasında. */
 function transcribeEnsemble(source: AudioSource, kind: 'strings' | 'ensemble', base?: Project): { project: Project; info: TranscribeInfo } {
   const s = source.settings;
-  const r = buildEnsemble(source.poly ?? [], {
+  const st = source.stems ? stemParts(source.stems, s.eslik !== false) : null;
+  const r = buildEnsemble(st ? st.poly : (source.poly ?? []), {
     bpm: s.bpm,
     tempoFactor: s.tempoFactor,
     downbeatShift: s.downbeatShift,
@@ -198,6 +205,7 @@ function transcribeEnsemble(source: AudioSource, kind: 'strings' | 'ensemble', b
     key: s.key,
     parts: s.parts ?? null,
     kind,
+    ...(st && source.stems ? { fixed: st.fixed, chords: source.stems.chords, tempoHint: source.stems.tempo } : {}),
   });
   const blank = createProject({ title: source.name, meter: s.meter, clef: r.parts[0]?.clef ?? 'G', measures: 1, folderId: 'sesten-nota' });
   const p0: Project = {
@@ -211,6 +219,7 @@ function transcribeEnsemble(source: AudioSource, kind: 'strings' | 'ensemble', b
       id: newId('s'),
       clef: pt.clef,
       name: pt.name,
+      ...(pt.calgi ? { calgi: pt.calgi } : {}),
       voices: [{ id: newId('v'), bars: [{ events: pt.events.length ? pt.events : [rest({ base: 1, dots: 0 })] }] }],
     })),
   };

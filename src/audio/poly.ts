@@ -43,6 +43,8 @@ export interface PolyNote {
   onset: number;
   /** 0–1: başlangıçtan hemen önceki en düşük "nota sürüyor" olasılığı (aynı perdenin yeniden çekilişinde düşer) */
   pre: number;
+  /** Önceden belli parti (sunucuda ayrılmış parça: vokal, bas…); yoksa partiler kestirilir. */
+  part?: number;
 }
 
 export const frameToTime = (frame: number) => (frame * FFT_HOP) / POLY_RATE - WINDOW_OFFSET * Math.floor(frame / ANNOT_N_FRAMES);

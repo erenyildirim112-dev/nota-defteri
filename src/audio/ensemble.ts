@@ -29,6 +29,8 @@ export interface QNote {
   amp: number;
   /** Daha pes, daha güçlü bir sesin üst harmoniği olabilir (oktav, on ikili, iki oktav) */
   ghost?: boolean;
+  /** Önceden belli parti (bkz. PolyNote.part) */
+  part?: number;
 }
 
 interface Prep extends PolyNote {
@@ -45,6 +47,13 @@ interface Cluster {
   long: number;
   members: number[];
 }
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? s[s.length >> 1] : 60;
+};
+
+const samePart = (a: PolyNote, b: PolyNote) => (a.part ?? 0) === (b.part ?? 0);
 
 const overlapOf = (a: { on: number; off: number }, b: { on: number; off: number }) => Math.max(0, Math.min(a.off, b.off) - Math.max(a.on, b.on));
 
@@ -93,7 +102,7 @@ export function prepare(notes: PolyNote[]): { ns: Prep[]; clusters: Cluster[] } 
     // Aynı perdenin hemen bitişinde başlıyorsa: uzun notanın bölünmüş parçası olabilir.
     for (let j = i - 1; j >= 0 && n.on - ns[j].on < 30; j--) {
       const p = ns[j];
-      if (p.midi === n.midi && p.on < n.on && n.on - p.off <= 0.05 && n.on - p.off >= -0.03) {
+      if (p.midi === n.midi && samePart(p, n) && p.on < n.on && n.on - p.off <= 0.05 && n.on - p.off >= -0.03) {
         n.frag = true;
         break;
       }
@@ -104,7 +113,7 @@ export function prepare(notes: PolyNote[]): { ns: Prep[]; clusters: Cluster[] } 
     // Harmonik kuşkusu: altında, ondan önce başlamış belirgin biçimde güçlü bir temel ses var.
     n.ghost = ns.some((m) => {
       const iv = n.midi - m.midi;
-      return (iv === 12 || iv === 19 || iv === 24) && m.on <= n.on + 0.06 && n.amp < GHOST_SUS * m.amp && overlapOf(n, m) >= 0.5 * (n.off - n.on);
+      return (iv === 12 || iv === 19 || iv === 24) && samePart(m, n) && m.on <= n.on + 0.06 && n.amp < GHOST_SUS * m.amp && overlapOf(n, m) >= 0.5 * (n.off - n.on);
     });
   }
   // Bölünme zinciri: bir notanın, kendisine bitişik aynı perde parçalarıyla birlikte bittiği an.
@@ -113,9 +122,10 @@ export function prepare(notes: PolyNote[]): { ns: Prep[]; clusters: Cluster[] } 
   for (let i = ns.length - 1; i >= 0; i--) {
     const n = ns[i];
     chainEnd[i] = n.off;
-    const j = nextByMidi.get(n.midi);
+    const k = voiceKey(n);
+    const j = nextByMidi.get(k);
     if (j !== undefined && ns[j].frag && ns[j].on - n.off <= 0.05) chainEnd[i] = Math.max(n.off, chainEnd[j]);
-    nextByMidi.set(n.midi, i);
+    nextByMidi.set(k, i);
   }
   const clusters: Cluster[] = [];
   for (let i = 0; i < ns.length; i++) {
@@ -377,13 +387,16 @@ function snapFine(x: number, fine: number, tol = 0.1): number {
   return Math.round(x / fine) * fine;
 }
 
+/** Aynı partide aynı perde (bölünme parçası birleştirme anahtarı). */
+const voiceKey = (n: PolyNote) => (n.part ?? 0) * 128 + n.midi;
+
 function quantize(ns: Prep[], cl: Cluster[], tr: OnsetTrack, beat: number, fine: number): QNote[] {
   const out: (QNote & { src: Prep })[] = [];
   const lastOf = new Map<number, QNote & { src: Prep }>();
   for (const n of ns) {
     const at = tr.pos[n.cl];
     const end = Math.max(at + 1, snapFine(tr.map(n.off), fine, 0));
-    const prev = lastOf.get(n.midi);
+    const prev = lastOf.get(voiceKey(n));
     // Bölünme parçası: ritme bağlanmamışsa ya da girişi belirsizse (yeniden yay çekişi değil) birleştirilir.
     const onBeat = (((at + tr.downbeat) % beat) + beat) % beat === 0;
     const keep = tr.anchored[n.cl] && (n.onset >= FRAG_ONSET || (onBeat && n.onset >= BEAT_ONSET));
@@ -391,12 +404,12 @@ function quantize(ns: Prep[], cl: Cluster[], tr: OnsetTrack, beat: number, fine:
       prev.end = Math.max(prev.end, end);
       continue;
     }
-    const q = { at, end, midi: n.midi, amp: n.amp, ghost: n.ghost, src: n };
+    const q = { at, end, midi: n.midi, amp: n.amp, ghost: n.ghost, src: n, ...(n.part !== undefined ? { part: n.part } : {}) };
     out.push(q);
-    lastOf.set(n.midi, q);
+    lastOf.set(voiceKey(n), q);
   }
   void cl;
-  return out.map(({ at, end, midi, amp, ghost }) => ({ at, end, midi, amp, ghost }));
+  return out.map(({ src: _src, ...q }) => q);
 }
 
 /**
@@ -584,6 +597,22 @@ export interface EnsembleOptions {
   key: KeySig | null;
   parts: number | null;
   kind: EnsembleKind;
+  /**
+   * Partiler önceden belli (sunucuda ayrılmış parçalar: vokal, bas…): notaların `part` alanı bu
+   * dizinin sırasıdır; parti sayısı ve dağıtım kestirilmez.
+   */
+  fixed?: FixedPart[];
+  /** Akor sembolleri (saniye, kayıtla hizalı): en üst partiye, vuruşa oturtularak yazılır. */
+  chords?: { on: number; symbol: string }[];
+  /** Otomatik tempo yerine bu öneri (ör. sunucunun vuruş izleyicisinin bulduğu tempo). */
+  tempoHint?: number | null;
+}
+
+export interface FixedPart {
+  name: string;
+  clef: Clef;
+  /** Çalgı (model/calgi): transpoze edenler (bas gitar, tenor ses…) yazılı perdeyle gösterilir. */
+  calgi?: string;
 }
 
 export interface EnsembleResult {
@@ -593,7 +622,7 @@ export interface EnsembleResult {
   downbeat: number;
   /** Izgara birimi (tick): 32'lik 60, 16'lık 120, 8'lik 240 */
   unit: number;
-  parts: (PartInfo & { events: MusicEvent[]; notes: number })[];
+  parts: (PartInfo & { calgi?: string; events: MusicEvent[]; notes: number })[];
   /** Bütün partilerin notaları (ızgara), test ve bilgi için */
   grid: { part: number; at: number; len: number; midi: number }[];
 }
@@ -603,25 +632,37 @@ export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResu
   const M = Math.round(measureTicks(o.meter) / unit);
   // Ölçü ilk girişle başlar; kaydırma ölçü çizgilerini on altılık adımlarla kaydırır (tempo değişmez).
   const phase = phaseOf(o.downbeatShift, unit, M);
-  const clean = cleanPoly(raw);
+  // Önceden belli partilerde harmonik ayıklama parti içinde yapılır (vokal, basın oktavı değildir).
+  const clean = o.fixed ? o.fixed.flatMap((_, i) => cleanPoly(raw.filter((n) => (n.part ?? 0) === i))) : cleanPoly(raw);
   const { ns, clusters } = prepare(clean);
   // Bitiş: güçlü seslerin (bölünme parçası olmayan) en geç bittiği an.
   const endTime = ns.reduce((m, n) => (n.frag || n.amp < 0.35 ? m : Math.max(m, n.off)), 0);
-  const auto = chooseOnsetTempo(clusters, unit, o.meter, endTime, 0);
+  const hint = o.tempoHint && o.tempoHint >= 40 && o.tempoHint <= 220 ? Math.round(o.tempoHint * 2) / 2 : null;
+  const auto = hint ? { bpm: hint, track: trackOnsets(clusters, hint, unit, o.meter, endTime, 0) } : chooseOnsetTempo(clusters, unit, o.meter, endTime, 0);
   const autoBpm = auto.bpm;
   const bpm = Math.round((o.bpm ?? autoBpm) * o.tempoFactor * 2) / 2;
   const track = bpm === autoBpm && phase === 0 ? auto.track : trackOnsets(clusters, bpm, unit, o.meter, endTime, phase);
   const qs = quantize(ns, clusters, track, beatUnits(o.meter, unit), Math.max(1, Math.round(120 / unit)));
-  const K = o.parts ?? partCount(qs, o.kind === 'strings' ? 4 : 0);
-  let parts = assignParts(qs, K);
-  if (o.parts === null) parts = parts.filter((p) => p.length > 0);
-  if (!parts.length) parts = [[]];
-  const labels = partLabels(parts, o.kind);
+  let parts: QNote[][];
+  let labels: (PartInfo & { calgi?: string })[];
+  if (o.fixed?.length) {
+    // Parça içinde, altındaki güçlü sesle birlikte duyulan zayıf üst harmonikler (eşlikte sık) yazılmaz.
+    parts = o.fixed.map((_, i) => qs.filter((q) => q.part === i && !q.ghost));
+    labels = o.fixed.map((f, i) => ({ ...f, median: median(parts[i].map((q) => q.midi)) }));
+  } else {
+    const K = o.parts ?? partCount(qs, o.kind === 'strings' ? 4 : 0);
+    parts = assignParts(qs, K);
+    if (o.parts === null) parts = parts.filter((p) => p.length > 0);
+    if (!parts.length) parts = [[]];
+    labels = partLabels(parts, o.kind);
+  }
   const key = o.key ?? detectKey(qs.map((q) => ({ midi: q.midi, len: q.end - q.at })));
 
   const step = beatUnits(o.meter, unit);
   const downbeat = track.downbeat;
-  const lines = parts.map((p) => partLine(p));
+  // Ayrılmış parçalarda (tek çalgı/ses) sonraki vuruştan hemen önce bırakılan nota, o vuruşa dek uzatılır.
+  const legato = o.fixed?.length ? { maxGap: Math.max(1, Math.round(240 / unit)), beat: step, offset: track.downbeat } : undefined;
+  const lines = parts.map((p) => partLine(p, legato));
   const lastEnd = Math.max(1, ...lines.flatMap((l) => l.map((x) => x.at + x.len)));
   let total = Math.ceil((lastEnd + downbeat) / M) * M;
   // Son seslerin yankısı ölçü çizgisini bir vuruştan az aşıyorsa (yeni giriş yoksa) son ölçü çizgisinde biter.
@@ -630,22 +671,43 @@ export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResu
     for (const l of lines) for (const x of l) x.len = Math.min(x.len, lastBar - x.at);
     total -= M;
   }
+  // Akorlar: kayıttaki zamanı ızgaraya, en yakın vuruşa; aynı akor art arda yazılmaz. Notalar ve esler
+  // akor değişiminde bölünür (nota bağla sürer).
+  const chordAt = new Map<number, string>();
+  if (o.chords?.length) {
+    let last = '';
+    for (const c of [...o.chords].sort((a, b) => a.on - b.on)) {
+      const at = Math.max(0, Math.round((track.map(c.on) + downbeat) / step) * step);
+      if (at >= total || c.symbol === last) continue;
+      chordAt.set(at, c.symbol);
+      last = c.symbol;
+    }
+  }
+  const cuts = [...chordAt.keys()].sort((a, b) => a - b);
   const grid: EnsembleResult['grid'] = [];
   const out = lines.map((line, pi) => {
     const events: MusicEvent[] = [];
+    const withChords = pi === 0 && cuts.length > 0;
     const span = (start: number, len: number, midis: number[] | null) => {
-      const ticks = splitSpan(start * unit, len * unit);
-      ticks.forEach((d, i) => {
-        if (!midis) events.push(rest(d));
-        else
-          events.push(
-            note(
-              midis.map((m) => spellMidi(m, key)),
-              d,
-              i < ticks.length - 1 ? { tieNext: true } : {},
-            ),
-          );
-      });
+      const bounds = [start, ...(withChords ? cuts.filter((c) => c > start && c < start + len) : []), start + len];
+      for (let b = 0; b + 1 < bounds.length; b++) {
+        const ticks = splitSpan(bounds[b] * unit, (bounds[b + 1] - bounds[b]) * unit);
+        const chord = withChords ? chordAt.get(bounds[b]) : undefined;
+        ticks.forEach((d, i) => {
+          const extra = i === 0 && chord ? { chord } : {};
+          if (!midis) events.push(rest(d, extra));
+          else {
+            const tie = i < ticks.length - 1 || b + 2 < bounds.length;
+            events.push(
+              note(
+                midis.map((m) => spellMidi(m, key)),
+                d,
+                tie ? { ...extra, tieNext: true } : extra,
+              ),
+            );
+          }
+        });
+      }
     };
     let pos = 0;
     for (const x of line) {
@@ -661,8 +723,12 @@ export function buildEnsemble(raw: PolyNote[], o: EnsembleOptions): EnsembleResu
   return { bpm, autoBpm, key, downbeat, unit, parts: out, grid };
 }
 
-/** Bir partinin dizisi: aynı anda başlayanlar akor; çakışan önceki nota kısaltılır, tek birimlik boşluk notaya katılır. */
-function partLine(p: QNote[]): { at: number; len: number; midis: number[] }[] {
+/**
+ * Bir partinin dizisi: aynı anda başlayanlar akor; çakışan önceki nota kısaltılır, tek birimlik boşluk notaya katılır.
+ * `legato`: sonraki nota vuruş başındaysa ve boşluk en çok `maxGap` birim (ve notanın üçte biri) ise o da katılır:
+ * çalgıcı notayı vuruştan biraz önce bırakmıştır (es yazılmaz).
+ */
+function partLine(p: QNote[], legato?: { maxGap: number; beat: number; offset: number }): { at: number; len: number; midis: number[] }[] {
   const by = new Map<number, QNote[]>();
   for (const q of p) {
     if (q.at < 0) continue;
@@ -674,7 +740,9 @@ function partLine(p: QNote[]): { at: number; len: number; midis: number[] }[] {
   for (let i = 0; i + 1 < line.length; i++) {
     const nx = line[i + 1].at;
     const end = line[i].at + line[i].len;
-    if (end > nx || nx - end < 2) line[i].len = nx - line[i].at;
+    const gap = nx - end;
+    const onBeat = legato && (((nx + legato.offset) % legato.beat) + legato.beat) % legato.beat === 0;
+    if (end > nx || gap < 2 || (onBeat && gap <= legato.maxGap && gap * 3 <= line[i].len)) line[i].len = nx - line[i].at;
   }
   return line.filter((x) => x.len > 0);
 }

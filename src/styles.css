@@ -520,6 +520,22 @@ button:disabled { cursor: default; }
 .meter span { display: block; height: 100%; background: var(--play); transition: width 60ms linear; }
 .working progress { width: 100%; height: 12px; accent-color: var(--sel); }
 .surum { margin-top: 10px; text-align: right; font-size: 11px; }
+/* Şarkıdan partisyon (sesnota sunucusu) */
+.srv { display: grid; gap: 8px; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.srv h3 { margin: 0; font-size: 15px; }
+.srv p { margin: 0; }
+.srv .srv-eslik { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.srv .srv-eslik input { width: 20px; height: 20px; }
+.srv details > summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; font-weight: 600; font-size: 14px; }
+.srv details .props { padding: 0 0 8px; }
+.srv details input { font-size: 16px; }
+.srv details > button { min-height: 44px; }
+.srv-pending button { min-height: 32px; padding: 0 10px; }
+.srv-stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; text-align: left; justify-self: center; font-size: 14px; }
+.srv-stages [data-durum='bekliyor'] { color: var(--muted); }
+.srv-stages [data-durum='calisiyor'] { color: var(--sel); font-weight: 600; }
+.srv-stages [data-durum='bitti'] span { color: var(--ok); }
+.srv-stages [data-durum='hata'] { color: var(--brand); }
 
 /* Fotoğraftan nota */
 .photo-mode { display: flex; align-items: center; gap: 8px; margin: 8px 0; }

@@ -1,3 +1,4 @@
+import { isAccompaniment } from '../audio/stems';
 import { KIND_LABEL, resolveKind, type AudioSettings, type OctaveMode, type SourceKind } from '../audio/transcribe';
 import { KEY_OPTIONS, keyName } from '../model/pitch';
 import type { Project } from '../model/types';
@@ -60,6 +61,12 @@ export function AudioTune({ project, onChange, onDismiss }: Props) {
           <option value="trafik">Trafikli (röpriz, dolap, D.C./D.S.)</option>
           <option value="acik">{TRAFIK_LABEL.acik}</option>
         </select>
+        {a.stems?.parts.some((p) => isAccompaniment(p.stem)) && (
+          <select aria-label="Eşlik partisi" value={s.eslik === false ? 'yok' : 'var'} onChange={(e) => set({ eslik: e.target.value === 'var' })}>
+            <option value="var">Eşlik partisi yazılsın</option>
+            <option value="yok">Yalnız vokal ve bas</option>
+          </select>
+        )}
         {!ensemble && (
           <select aria-label="Perde yazımı" value={s.makam ? 'makam' : 'bati'} onChange={(e) => set({ makam: e.target.value === 'makam' })}>
             <option value="bati">Batı perdeleri</option>

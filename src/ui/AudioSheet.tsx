@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { analyzeInWorker, decodeToMono, MAX_SECONDS, MicRecorder, polyModelUrl } from '../audio/input';
+import {
+  checkServer,
+  jobNotes,
+  normalizeUrl,
+  readPending,
+  readServer,
+  savePending,
+  saveServer,
+  ServerError,
+  uploadSong,
+  waitForJob,
+  type JobSnapshot,
+  type PendingJob,
+  type ServerConfig,
+} from '../audio/sesnota';
 import { DEFAULT_AUDIO_SETTINGS, KIND_LABEL, transcribe, type AudioSettings, type OctaveMode, type SourceKind } from '../audio/transcribe';
 import { METER_OPTIONS, meterId } from '../model/meter';
 import { mesgul, SURUM } from '../surum';
@@ -39,6 +54,14 @@ export const OCTAVE_LABEL: Record<OctaveMode, string> = {
   down: '−1 oktav',
 };
 
+/** Sunucu aşamalarının durum simgesi */
+const STAGE_MARK: Record<JobSnapshot['asamalar'][number]['durum'], string> = { bekliyor: '○', calisiyor: '◐', bitti: '✓', atlandi: '–', hata: '✕' };
+
+const errText = (e: unknown) => {
+  const err = e as Error;
+  return err instanceof ServerError && err.hint ? `${err.message} ${err.hint}` : err.message;
+};
+
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export function AudioSheet({ onDone, onClose }: Props) {
@@ -54,12 +77,29 @@ export function AudioSheet({ onDone, onClose }: Props) {
   const [silentWarn, setSilentWarn] = useState<string | null>(null);
   const nextRevive = useRef(1.2);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Sunucuda (sesnota) parçalara ayırma
+  const srvFileRef = useRef<HTMLInputElement>(null);
+  const [server, setServer] = useState<ServerConfig>(readServer);
+  const [srvOpen, setSrvOpen] = useState(() => !readServer().url);
+  const [srvMsg, setSrvMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [job, setJob] = useState<JobSnapshot | null>(null);
+  const [pending, setPending] = useState<PendingJob | null>(readPending);
+  const cancelRef = useRef(false);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         SETTINGS_KEY,
-        JSON.stringify({ v: SETTINGS_VERSION, bpm: settings.bpm, meter: settings.meter, minNote: settings.minNote, octave: settings.octave, kind: settings.kind, trafik: settings.trafik }),
+        JSON.stringify({
+          v: SETTINGS_VERSION,
+          bpm: settings.bpm,
+          meter: settings.meter,
+          minNote: settings.minNote,
+          octave: settings.octave,
+          kind: settings.kind,
+          trafik: settings.trafik,
+          eslik: settings.eslik,
+        }),
       );
     } catch {
       /* yalnız bu oturum */
@@ -136,6 +176,82 @@ export function AudioSheet({ onDone, onClose }: Props) {
     }
   };
 
+  /** Sunucudaki işi bitene dek izler, notaları alıp yazar. */
+  const finishServerJob = async (cfg: ServerConfig, id: string, name: string) => {
+    setStage('Sunucuda işleniyor…');
+    await waitForJob(
+      cfg,
+      id,
+      (j) => {
+        setJob(j);
+        setProgress(0.1 + 0.85 * j.ilerleme);
+        setStage(j.durum === 'sirada' ? 'Sırada bekliyor…' : j.mesaj ? `${j.asamalar.find((a) => a.anahtar === j.asama)?.ad ?? 'İşleniyor'}: ${j.mesaj}` : 'Sunucuda işleniyor…');
+      },
+      () => cancelRef.current,
+    );
+    setStage('Nota yazılıyor…');
+    setProgress(0.97);
+    const stems = await jobNotes(cfg, id);
+    if (!stems.parts.length) throw new ServerError('Şarkıda nota bulunamadı.', 'Ses dosyası sessiz ya da yalnız davul olabilir.');
+    const { project, info } = transcribe({ name, duration: stems.duration, notes: [], stems, settings: { ...settings, kind: 'ensemble' } });
+    savePending(null);
+    setPending(null);
+    const parts = [`${info.parts.length} parti (${info.parts.join(', ')})`, `${info.noteCount} nota`, `♩=${info.bpm}`];
+    const chords = project.staves[0]?.voices[0].bars.reduce((n, b) => n + b.events.filter((e) => e.chord).length, 0) ?? 0;
+    if (chords) parts.push(`${chords} akor`);
+    if (info.roadmap) parts.push(`trafik: ${info.roadmap.summary} (${info.roadmap.played} ölçü yerine ${info.roadmap.written})`);
+    onDone(project, parts.join(' · '));
+  };
+
+  const runServer = async (work: () => Promise<void>) => {
+    cancelRef.current = false;
+    setPhase('working');
+    setError(null);
+    setJob(null);
+    setProgress(0);
+    try {
+      await work();
+    } catch (e) {
+      if (!cancelRef.current) setError(errText(e));
+      // Kalıcı hata (iş başarısız, bulunamadı): süren iş unutulur. Bağlantı kopması: sonra yeniden denenebilir.
+      if (cancelRef.current || !(e instanceof ServerError) || ((e.status ?? 0) < 500 && e.message !== 'Sunucuya ulaşılamadı.')) {
+        savePending(null);
+        setPending(null);
+      } else setPending(readPending());
+      setPhase('idle');
+    }
+  };
+
+  const processServer = (file: File) =>
+    runServer(async () => {
+      const name = file.name.replace(/\.[^.]+$/, '');
+      setStage('Şarkı sunucuya yükleniyor…');
+      const j0 = await uploadSong(server, file, file.name, { title: name }, (p) => {
+        setProgress(p * 0.1);
+        setStage(`Şarkı sunucuya yükleniyor… %${Math.round(p * 100)}`);
+      });
+      const pend = { id: j0.id, name, url: normalizeUrl(server.url), at: Date.now() };
+      savePending(pend);
+      setPending(pend);
+      setJob(j0);
+      await finishServerJob(server, j0.id, name);
+    });
+
+  const resumeServer = (p: PendingJob) => runServer(() => finishServerJob({ ...server, url: p.url }, p.id, p.name));
+
+  const testServer = async () => {
+    const cfg = { url: normalizeUrl(server.url), code: server.code.trim() };
+    setServer(cfg);
+    saveServer(cfg);
+    setSrvMsg({ ok: true, text: 'Bağlanılıyor…' });
+    try {
+      const s = await checkServer(cfg);
+      setSrvMsg({ ok: true, text: `Bağlantı tamam: sesnota ${s.surum}${s.kuyruk ? ` · sırada ${s.kuyruk} iş` : ''}.` });
+    } catch (e) {
+      setSrvMsg({ ok: false, text: errText(e) });
+    }
+  };
+
   const startRecording = async () => {
     setError(null);
     const r = new MicRecorder();
@@ -209,6 +325,97 @@ export function AudioSheet({ onDone, onClose }: Props) {
                 {error}
               </p>
             )}
+            <section className="srv" aria-label="Şarkıdan partisyon (sunucuda)">
+              <h3>Şarkıdan partisyon (sunucuda)</h3>
+              <p className="small muted">
+                Şarkı sesnota sunucusunda vokal, bas ve eşlik parçalarına ayrılır; her parça ayrı porte olur, akorlar en üstte yazılır. Ücretsiz
+                sunucuda üç dakikalık bir şarkı 3–8 dakika sürer; bu sırada telefonu kilitleyebilirsiniz.
+              </p>
+              {pending && (
+                <p className="small srv-pending" role="status">
+                  Sunucuda süren iş: <b>{pending.name}</b>{' '}
+                  <button type="button" onClick={() => void resumeServer(pending)}>
+                    Sonucu al
+                  </button>{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      savePending(null);
+                      setPending(null);
+                    }}
+                  >
+                    Unut
+                  </button>
+                </p>
+              )}
+              <div className="audio-src">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (server.url) srvFileRef.current?.click();
+                    else {
+                      setSrvOpen(true);
+                      setSrvMsg({ ok: false, text: 'Önce sunucu adresini yazın.' });
+                    }
+                  }}
+                >
+                  🎼 Şarkı seç ve ayır
+                </button>
+                <label className="check srv-eslik">
+                  <input type="checkbox" checked={settings.eslik !== false} onChange={(e) => set({ eslik: e.target.checked })} /> Eşlik partisi de
+                  yazılsın
+                </label>
+                <input
+                  ref={srvFileRef}
+                  type="file"
+                  hidden
+                  accept="audio/*,video/*,.mp3,.m4a,.wav,.flac,.ogg,.aac,.mp4,.mov"
+                  data-testid="server-file"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void processServer(f);
+                  }}
+                />
+              </div>
+              <details open={srvOpen} onToggle={(e) => setSrvOpen((e.target as HTMLDetailsElement).open)}>
+                <summary>Sunucu ayarı {server.url ? '✓' : '(girilmemiş)'}</summary>
+                <div className="props">
+                  <label className="wide">
+                    Sunucu adresi
+                    <input
+                      type="url"
+                      inputMode="url"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="https://kullanici-sesnota.hf.space"
+                      value={server.url}
+                      onChange={(e) => setServer({ ...server, url: e.target.value })}
+                      onBlur={() => saveServer(server)}
+                    />
+                  </label>
+                  <label className="wide">
+                    Erişim kodu
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={server.code}
+                      onChange={(e) => setServer({ ...server, code: e.target.value })}
+                      onBlur={() => saveServer(server)}
+                    />
+                  </label>
+                </div>
+                <button type="button" onClick={() => void testServer()}>
+                  Kaydet ve bağlantıyı dene
+                </button>
+                {srvMsg && (
+                  <p className={`small ${srvMsg.ok ? 'muted' : 'err'}`} role="status">
+                    {srvMsg.text}
+                  </p>
+                )}
+              </details>
+            </section>
             <div className="props audio-opts">
               <label className="wide">
                 Kayıttaki müzik
@@ -297,6 +504,28 @@ export function AudioSheet({ onDone, onClose }: Props) {
           <div className="working" role="status" aria-live="polite">
             <p>{stage}</p>
             <progress max={1} value={progress} />
+            {job && (
+              <>
+                <ol className="srv-stages">
+                  {job.asamalar
+                    // Davul ve PDF istenmez (Nota Defteri kendisi yazar ve basar).
+                    .filter((a) => a.durum !== 'atlandi' && a.anahtar !== 'davul' && a.anahtar !== 'pdf')
+                    .map((a) => (
+                      <li key={a.anahtar} data-durum={a.durum}>
+                        <span aria-hidden="true">{STAGE_MARK[a.durum]}</span> {a.ad}
+                      </li>
+                    ))}
+                </ol>
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelRef.current = true;
+                  }}
+                >
+                  Vazgeç
+                </button>
+              </>
+            )}
           </div>
         )}
 

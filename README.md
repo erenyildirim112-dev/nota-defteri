@@ -446,3 +446,19 @@ tests/e2e/      Playwright
     - Si♭ klarnet kâğıttan girme;
     - pikolo aralık uyarısı;
     - MusicXML `<transpose>`.
+
+### Şarkıdan partisyon — sesnota sunucusu
+- **Ne yapar:** Sesten nota → **Şarkıdan partisyon (sunucuda)** → **🎼 Şarkı seç ve ayır**. Şarkı (MP3, M4A, WAV, FLAC, OGG, AAC, MP4/MOV) sesnota sunucusuna yüklenir. Sunucu Demucs ile vokal, bas ve eşlik parçalarına ayırır; Basic Pitch her parçanın notalarını, akor tanıyıcı akorları bulur. Sonuç bir partisyon olarak **Sesten Nota** klasörüne yazılır:
+  - **Vokal** (erkek sesi `ses-tenor` çalgısıyla, Sol anahtarında bir oktav yukarı),
+  - **Eşlik** (gitar, klavye, synth; htdemucs_6s ile ayrı Gitar / Piyano),
+  - **Bas** (`bas-gitar`: Fa anahtarında, bir oktav yukarı yazılır),
+  - en üst portede **akor sembolleri** (vuruşa oturtulur; değiştiği yerde nota bağla bölünür),
+  - ortak ritim ızgarası, ton, trafik (röpriz) her zamanki sesten nota motoruyla.
+- **Sunucu:** sesnota (Python; Depo1 deposu, `sesnota/` klasörü). Ücretsiz Hugging Face Space'e kurulum rehberi: `sesnota/BULUT.md`. Nota Defteri'nde **Sunucu ayarı**: adres (Space sayfasının adresi de olur, `*.hf.space`'e çevrilir) ve erişim kodu; yalnız cihazda saklanır, kod `X-Erisim-Kodu` başlığıyla gider. **Kaydet ve bağlantıyı dene** sunucuyu ve kodu denetler.
+- **İş izleme:** yükleme yüzdesi, sunucunun aşamaları (✓ ◐ ○), **Vazgeç**. İş kimliği cihazda saklanır: telefon kilitlenir ya da sayfa kapanırsa pencerede "Sunucuda süren iş … **Sonucu al**" çıkar (6 saat). Geçici bağlantı kopmaları yutulur; Türkçe hata iletisi ve ipucu (kod yanlış, sunucu uyuyor, saatlik sınır, dosya büyük).
+- **Yeniden ayar sunucuya gitmeden:** sunucunun ham çıktısı (`notalar.json`: saniye cinsinden notalar, tempo, akorlar) eserde saklanır. Ayar şeridinde tempo ½ / ×2, ölçü başı, en kısa nota, trafik ve **Eşlik partisi yazılsın / Yalnız vokal ve bas**.
+- **Motor:** `src/audio/stems.ts` sunucu yanıtını denetler ve partilere çevirir; `buildEnsemble` artık partisi önceden belli notaları (`PolyNote.part`, `fixed`) kabul eder: harmonik ayıklama ve parça birleştirme parti içinde, parti dağıtımı atlanır, zayıf üst harmonikler eşlikten atılır, vuruştan biraz önce bırakılan nota (bas) es yazılmadan vuruşa uzatılır, tempo önerisi sunucudan.
+- Testler:
+  - Birim (11, `tests/unit/sunucu-parcalar.test.ts`): sesnota'nın gerçek çıktısı (yapay şarkı, 96 BPM, C–Am–F–G) ile ezgi, bas ve akorlar ölçü ölçü birebir; trafik; eşlik ayarı; MusicXML; 4 dakikalık şarkının hızı.
+  - Uçtan uca (2, `tests/e2e/sunucu.spec.ts`): taklit sunucuyla ayar, yanlış/doğru kod, yükleme, aşamalar, partisyon, eşlik kapatma; sunucuda başarısız iş.
+  - Elle: gerçek sesnota sunucusu (erişim kodu açık, gerçek Basic Pitch ve akor tanıma) ve gerçek tarayıcıyla baştan sona.
